@@ -14,6 +14,11 @@ edition = "2021"
 name = "hiwara_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# WebView 代理在 macOS 14+ 才可用，且需要 tauri 的 macos-proxy feature；
+# 该 feature 会引入 macOS 14 SDK 的 Network 框架符号，故不放进默认构建，macOS 打包时显式打开。
+macos-webview-proxy = ["tauri/macos-proxy"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -22,9 +27,10 @@ tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls", "socks"] }
 tokio = { version = "1", features = ["io-util"] }
 once_cell = "1"
+dirs = "6"
 
 tauri-plugin-device = { path = "../tauri-plugin-device" }
 tauri-plugin-mwebview = { path = "../tauri-plugin-mwebview" }
@@ -36,3 +42,7 @@ flate2 = "1.0"
 brotli = "6.0.0"
 tauri-plugin-dialog = "2"
 futures-util = "0.3"
+
+[dev-dependencies]
+# tests 里手动搭 current_thread 运行时，用来验证代理请求路径
+tokio = { version = "1", features = ["rt", "net", "time"] }
