@@ -35,7 +35,7 @@ pub struct BinaryHttpResponse {
 
 #[tauri::command]
 pub async fn send_https_request(params: RequestParams) -> Result<HttpResponse, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()
@@ -161,7 +161,7 @@ fn decode_response_body(
 pub async fn send_https_request_binary(
     params: RequestParams,
 ) -> Result<BinaryHttpResponse, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()

@@ -222,7 +222,7 @@ async fn download_inner(
     };
 
     // 构建 HTTP 请求（续传时加 Range 头）
-    let client = reqwest::Client::builder()
+    let client = proxy::client_builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         .build()
         .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
@@ -510,11 +510,39 @@ use network::{
     send_https_request_binary,
 };
 
+mod proxy;
+
 mod webview;
 use webview::{inject_webview_script, inject_webview_initialization_script};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+
+    // 窗口在 setup 阶段按配置创建，WebView 代理只在这时生效，所以必须先写进配置。
+    // 移动端不支持 WebView 代理，只在桌面端注入；reqwest 层各平台都按内存态走代理。
+    #[cfg(desktop)]
+    {
+        let settings = proxy::startup_settings(context.config().identifier.as_str());
+        if let Some(url) = proxy::webview_proxy_url(&settings) {
+            eprintln!("[proxy] 启动时应用 WebView 代理: {url}");
+            for window in context.config_mut().app.windows.iter_mut() {
+                window.proxy_url = Some(url.clone());
+            }
+        } else if proxy::webview_forces_direct(&settings) {
+            // WebView2 需要 --no-proxy-server 才会忽略系统代理；其它平台没有对应开关
+            #[cfg(windows)]
+            {
+                eprintln!("[proxy] 启动时强制 WebView 直连");
+                for window in context.config_mut().app.windows.iter_mut() {
+                    window.additional_browser_args = Some(proxy::DIRECT_BROWSER_ARGS.to_string());
+                }
+            }
+            #[cfg(not(windows))]
+            eprintln!("[proxy] 当前平台无法强制 WebView 直连，视频与内嵌网页仍跟随系统代理");
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
@@ -524,6 +552,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_device::init())
         .plugin(tauri_plugin_mwebview::init())
+        .setup(|app| {
+            proxy::load_from_disk(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             test,
@@ -546,9 +578,12 @@ pub fn run() {
             delete_https_request,
             send_https_request_binary,
             inject_webview_script,
-            inject_webview_initialization_script
+            inject_webview_initialization_script,
+            proxy::get_proxy_settings,
+            proxy::set_proxy_settings,
+            proxy::test_proxy
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 

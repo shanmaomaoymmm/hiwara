@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { invoke } from '@tauri-apps/api/core'
 import { useAutoStatusBar } from '../composables/useAutoStatusBar'
 import { setupStore } from '../core/store'
 import { storeToRefs } from 'pinia'
@@ -21,6 +22,28 @@ const { autoPlay, definition, searchMode, aria2Switch, language } = storeToRefs(
 
 // 退出登录确认弹窗
 const showLogoutDialog = ref(false)
+
+// 代理模式由 Rust 侧持有，每次回到设置页重新读取，避免 keep-alive 缓存旧值
+type ProxyMode = 'system' | 'manual' | 'direct'
+const proxyMode = ref<ProxyMode>('system')
+const proxyModeLabel = computed(() => {
+  const keys: Record<ProxyMode, string> = {
+    system: 'setup.proxyPage.modeSystem',
+    manual: 'setup.proxyPage.modeManual',
+    direct: 'setup.proxyPage.modeDirect'
+  }
+  return t(keys[proxyMode.value])
+})
+async function refreshProxyState() {
+  try {
+    const settings = await invoke<{ mode: ProxyMode; url: string }>('get_proxy_settings')
+    proxyMode.value = settings.mode
+  } catch (error) {
+    console.error('读取代理设置失败:', error)
+  }
+}
+onMounted(refreshProxyState)
+onActivated(refreshProxyState)
 
 // 返回上一页
 const goBack = () => {
@@ -135,6 +158,13 @@ const getLanguageLabel = (lang: string) => {
       <div class="label">{{ t('setup.aria2Settings') }}</div>
       <div class="value">
         <span>{{ aria2Switch ? t('setup.enabled') : t('setup.disabled') }}</span>
+        <font-awesome-icon icon="fa-solid fa-angle-right" />
+      </div>
+    </div>
+    <div class="item" @click="routerGoTo('/setup/proxy')">
+      <div class="label">{{ t('setup.proxySettings') }}</div>
+      <div class="value">
+        <span>{{ proxyModeLabel }}</span>
         <font-awesome-icon icon="fa-solid fa-angle-right" />
       </div>
     </div>

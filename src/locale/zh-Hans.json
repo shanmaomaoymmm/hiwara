@@ -1,4 +1,4 @@
-﻿{
+{
   "common": {
     "followed": "已关注",
     "unfollowed": "已取消关注",
@@ -35,6 +35,7 @@
     "defaultSearchMode": "默认搜索模式",
     "downloadSettings": "下载设置",
     "aria2Settings": "Aria2设置",
+    "proxySettings": "代理设置",
     "language": "语言（Language）",
     "about": "关于",
     "logout": "退出登录",
@@ -86,6 +87,33 @@
       "downloadDir": "Aria2 下载目录",
       "downloadDirPlaceholder": "下载目录 示例：~/Downloads/Iwara",
       "tip": "提示：下载目录应为Aria2服务器目录而非本地目录。"
+    },
+    "proxyPage": {
+      "title": "代理设置",
+      "mode": "代理模式",
+      "modeSystem": "系统代理",
+      "modeManual": "手动代理",
+      "modeDirect": "无代理",
+      "modeSystemTip": "跟随系统或环境变量里的代理设置。",
+      "modeManualTip": "应用请求、视频与内嵌网页都走下面填写的代理。",
+      "modeDirectTip": "应用请求不使用代理；Windows 上视频与内嵌网页也强制直连，其它平台 WebView 仍跟随系统代理。",
+      "address": "代理地址",
+      "addressPlaceholder": "http:// 或 socks5:// 地址",
+      "hint": "缺协议时按 http 处理；仅支持 http 与 socks5，不支持带账号密码的代理。",
+      "test": "测试连接",
+      "testing": "测试中",
+      "save": "保存",
+      "saving": "保存中",
+      "savedNeedRestart": "已保存。视频与内嵌网页需重启应用后才会走代理。",
+      "savedImmediate": "已保存，API 与图片请求已按新代理设置发送。",
+      "restart": "立即重启",
+      "restartHint": "API、图片、下载保存后立即生效；视频与内嵌网页需重启。",
+      "mobileUnsupported": "当前平台不支持设置 WebView 代理，视频播放与内嵌网页不会走代理。",
+      "mobileSystemHint": "移动端读不到系统代理，系统模式等同直连；请使用手动代理，或让 VPN 接管全局流量。",
+      "linuxSystemHint": "Linux 的系统代理只读取 HTTP_PROXY、HTTPS_PROXY 等环境变量，不读取桌面代理设置；桌面代理请使用手动代理。",
+      "invalidAddress": "请填写代理地址",
+      "testSuccess": "连接成功（HTTP {status}），耗时 {ms} ms",
+      "testFailure": "连接失败：{error}"
     },
     "definitionPage": {
       "title": "默认清晰度"
@@ -289,6 +317,7 @@
     "loginBtn": "登录",
     "loggingIn": "登录中",
     "languageBtn": "Language/语言",
+    "proxySettings": "代理设置",
     "aboutText": "本应用遵循MPL-2.0开源协议，请勿用于任何商业用途。",
     "usernameRequired": "用户名不得为空",
     "passwordRequired": "密码不得为空",
