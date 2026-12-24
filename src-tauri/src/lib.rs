@@ -512,6 +512,8 @@ use network::{
 
 mod proxy;
 
+mod gateway;
+
 mod webview;
 use webview::{inject_webview_script, inject_webview_initialization_script};
 
@@ -519,27 +521,18 @@ use webview::{inject_webview_script, inject_webview_initialization_script};
 pub fn run() {
     let mut context = tauri::generate_context!();
 
-    // 窗口在 setup 阶段按配置创建，WebView 代理只在这时生效，所以必须先写进配置。
-    // 移动端不支持 WebView 代理，只在桌面端注入；reqwest 层各平台都按内存态走代理。
+    // 先启动 Rust 本地转发网关：WebView 的所有外部流量（含媒体）都指向它，
+    // 由 proxy.rs 的四档策略统一决定直连或经系统 / HTTP / SOCKS5 代理转发。
+    // 网关端口随机，必须在构造窗口配置之前拿到地址。
+    match gateway::start() {
+        Ok(url) => eprintln!("[gateway] 本地转发网关已启动: {url}"),
+        Err(error) => eprintln!("[gateway] 启动失败: {error}"),
+    }
     #[cfg(desktop)]
-    {
-        let settings = proxy::startup_settings(context.config().identifier.as_str());
-        if let Some(url) = proxy::webview_proxy_url(&settings) {
-            eprintln!("[proxy] 启动时应用 WebView 代理: {url}");
-            for window in context.config_mut().app.windows.iter_mut() {
-                window.proxy_url = Some(url.clone());
-            }
-        } else if proxy::webview_forces_direct(&settings) {
-            // WebView2 需要 --no-proxy-server 才会忽略系统代理；其它平台没有对应开关
-            #[cfg(windows)]
-            {
-                eprintln!("[proxy] 启动时强制 WebView 直连");
-                for window in context.config_mut().app.windows.iter_mut() {
-                    window.additional_browser_args = Some(proxy::DIRECT_BROWSER_ARGS.to_string());
-                }
-            }
-            #[cfg(not(windows))]
-            eprintln!("[proxy] 当前平台无法强制 WebView 直连，视频与内嵌网页仍跟随系统代理");
+    if let Some(gateway_url) = gateway::url().and_then(|url| tauri::Url::parse(url).ok()) {
+        for window in context.config_mut().app.windows.iter_mut() {
+            window.proxy_url = Some(gateway_url.clone());
+            // 不覆盖 additional_browser_args：wry 会自动追加 --proxy-server=...
         }
     }
 
@@ -581,10 +574,67 @@ pub fn run() {
             inject_webview_initialization_script,
             proxy::get_proxy_settings,
             proxy::set_proxy_settings,
-            proxy::test_proxy
+            proxy::test_proxy,
+            get_gateway_url,
+            wrap_media_url,
+            create_embedded_webview
         ])
         .run(context)
         .expect("error while running tauri application");
+}
+
+/// 前端获取本地网关地址（例如拼接媒体转发地址）。
+#[tauri::command]
+fn get_gateway_url() -> String {
+    gateway::url().unwrap_or("").to_string()
+}
+
+/// 将媒体直链包装为经 Rust 网关转发的本地地址。
+#[tauri::command]
+fn wrap_media_url(url: String) -> String {
+    gateway::media_url(&url)
+}
+
+/// 桌面端创建内嵌子 WebView，并显式绑定本地网关代理，确保子页面也不直连服务器。
+#[tauri::command]
+fn create_embedded_webview(
+    app: tauri::AppHandle,
+    label: String,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl};
+        let window = app
+            .get_window("main")
+            .or_else(|| app.windows().values().next().cloned())
+            .ok_or_else(|| "找不到主窗口".to_string())?;
+        let parsed = tauri::Url::parse(&url).map_err(|error| error.to_string())?;
+        let mut builder = tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(parsed))
+            .transparent(true)
+            .focused(true);
+        if let Some(gateway_url) = gateway::url() {
+            let proxy_url = tauri::Url::parse(gateway_url).map_err(|error| error.to_string())?;
+            builder = builder.proxy_url(proxy_url);
+        }
+        window
+            .add_child(
+                builder,
+                LogicalPosition::new(x, y),
+                LogicalSize::new(width.max(1.0), height.max(1.0)),
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, label, url, x, y, width, height);
+        Err("内嵌 WebView 仅桌面端支持".to_string())
+    }
 }
 
 #[tauri::command]

@@ -3,14 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { relaunch } from '@tauri-apps/plugin-process'
 import { showShortToast } from '../../core/toast'
 
 defineOptions({
   name: 'SetupProxy'
 })
 
-type ProxyMode = 'system' | 'manual' | 'direct'
+type ProxyMode = 'direct' | 'system' | 'http' | 'socks5'
 
 interface ProxySettings {
   mode: ProxyMode
@@ -31,12 +30,12 @@ const router = useRouter()
 const isMobile = isTauri() && /android|iphone|ipad|ipod/i.test(navigator.userAgent)
 // Linux 桌面只读环境变量代理，不读桌面代理设置
 const isLinux = isTauri() && /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent)
-// 平台默认模式：桌面跟随系统，移动端回到直连（与引入代理设置前的行为一致）
+// 平台默认模式：桌面跟随系统，移动端回到直连
 const platformDefaultMode: ProxyMode = isMobile ? 'direct' : 'system'
-// 列表顺序即默认优先级；移动端没有系统代理可读，不展示 system
+// 所有请求（含 WebView 媒体与内嵌网页）都经 Rust 本地网关转发，四档模式全平台可用
 const modeOrder: ProxyMode[] = isMobile
-  ? ['direct', 'manual']
-  : ['system', 'direct', 'manual']
+  ? ['direct', 'http', 'socks5']
+  : ['system', 'direct', 'http', 'socks5']
 
 const mode = ref<ProxyMode>(platformDefaultMode)
 const address = ref('')
@@ -47,17 +46,20 @@ const testing = ref(false)
 const saving = ref(false)
 const testResult = ref<ProxyTestResult | null>(null)
 
+const needsAddress = computed(() => mode.value === 'http' || mode.value === 'socks5')
 const dirty = computed(
   () => mode.value !== savedMode.value || address.value.trim() !== savedAddress.value
 )
 const modeTip = computed(() => {
-  if (mode.value === 'manual') return t('setup.proxyPage.modeManualTip')
-  if (mode.value === 'direct') return t('setup.proxyPage.modeDirectTip')
-  return t('setup.proxyPage.modeSystemTip')
+  if (mode.value === 'http') return t('setup.proxyPage.modeHttpTip')
+  if (mode.value === 'socks5') return t('setup.proxyPage.modeSocks5Tip')
+  if (mode.value === 'direct') return t('setup.proxyPage.modeDirectTipV2')
+  return t('setup.proxyPage.modeSystemTipV2')
 })
 const modeLabel = (value: ProxyMode) => {
   if (value === 'system') return t('setup.proxyPage.modeSystem')
-  if (value === 'manual') return t('setup.proxyPage.modeManual')
+  if (value === 'http') return t('setup.proxyPage.modeHttp')
+  if (value === 'socks5') return t('setup.proxyPage.modeSocks5')
   return t('setup.proxyPage.modeDirect')
 }
 const modeOptions = computed(() =>
@@ -89,7 +91,7 @@ onMounted(async () => {
 
 async function testConnection() {
   const url = address.value.trim()
-  if (mode.value === 'manual' && !url) {
+  if (needsAddress.value && !url) {
     showShortToast(t('setup.proxyPage.invalidAddress'))
     return
   }
@@ -109,7 +111,7 @@ async function testConnection() {
 
 async function save() {
   const url = address.value.trim()
-  if (mode.value === 'manual' && !url) {
+  if (needsAddress.value && !url) {
     showShortToast(t('setup.proxyPage.invalidAddress'))
     return
   }
@@ -119,20 +121,12 @@ async function save() {
       await invoke<ProxySettings>('set_proxy_settings', { mode: mode.value, url })
     )
     testResult.value = null
-    showShortToast(
-      isMobile
-        ? t('setup.proxyPage.savedImmediate')
-        : t('setup.proxyPage.savedNeedRestart')
-    )
+    showShortToast(t('setup.proxyPage.savedImmediateV2'))
   } catch (error) {
     showShortToast(String(error))
   } finally {
     saving.value = false
   }
-}
-
-async function restartApp() {
-  await relaunch()
 }
 </script>
 
@@ -170,12 +164,12 @@ async function restartApp() {
         {{ modeTip }}
       </div>
     </div>
-    <div v-if="mode === 'manual'" class="item2">
+    <div v-if="needsAddress" class="item2">
       <div class="label">{{ t('setup.proxyPage.address') }}</div>
       <v-text-field
         v-model="address"
         class="input"
-        :label="t('setup.proxyPage.addressPlaceholder')"
+        :label="mode === 'socks5' ? 'socks5://host:port' : 'http://host:port'"
         color="#00796B"
         hide-details
         density="comfortable"
@@ -203,8 +197,8 @@ async function restartApp() {
         {{ t('setup.proxyPage.mobileSystemHint') }}
       </div>
       <div class="tips">
-        <font-awesome-icon icon="fa-solid fa-circle-exclamation" />
-        {{ t('setup.proxyPage.mobileUnsupported') }}
+        <font-awesome-icon icon="fa-solid fa-circle-info" />
+        {{ t('setup.proxyPage.mobileGatewayHint') }}
       </div>
     </div>
     <div v-if="isLinux" class="item2">
@@ -231,14 +225,11 @@ async function restartApp() {
         {{ saving ? t('setup.proxyPage.saving') : t('setup.proxyPage.save') }}
       </button>
     </div>
-    <div v-if="!isMobile" class="item2">
+    <div class="item2">
       <div class="tips">
         <font-awesome-icon icon="fa-solid fa-circle-info" />
-        {{ t('setup.proxyPage.restartHint') }}
+        {{ t('setup.proxyPage.gatewayHint') }}
       </div>
-      <button type="button" class="btn btn-text restart" @click="restartApp">
-        {{ t('setup.proxyPage.restart') }}
-      </button>
     </div>
   </div>
 </template>

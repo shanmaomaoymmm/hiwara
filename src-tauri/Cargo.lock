@@ -1725,9 +1725,10 @@ name = "hiwara"
 version = "0.3.9"
 dependencies = [
  "brotli 6.0.0",
- "dirs",
  "flate2",
  "futures-util",
+ "http",
+ "hyper-util",
  "once_cell",
  "reqwest 0.12.28",
  "serde",

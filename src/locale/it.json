@@ -113,7 +113,16 @@
       "linuxSystemHint": "Su Linux il proxy di sistema legge solo HTTP_PROXY / HTTPS_PROXY, non le impostazioni desktop. Per il proxy desktop usa un proxy manuale.",
       "invalidAddress": "Inserisci un indirizzo proxy",
       "testSuccess": "Connesso (HTTP {status}) in {ms} ms",
-      "testFailure": "Connessione non riuscita: {error}"
+      "testFailure": "Connessione non riuscita: {error}",
+      "modeHttp": "Proxy HTTP",
+      "modeSocks5": "Proxy SOCKS5",
+      "modeHttpTip": "Tutte le richieste, inclusi video e pagine incorporate, vengono inoltrate da Rust tramite il proxy HTTP qui sotto.",
+      "modeSocks5Tip": "Tutte le richieste, inclusi video e pagine incorporate, vengono inoltrate da Rust tramite il proxy SOCKS5 qui sotto.",
+      "modeDirectTipV2": "Tutte le richieste si connettono direttamente al server da Rust senza alcun proxy.",
+      "modeSystemTipV2": "Tutte le richieste vengono inoltrate da Rust secondo le impostazioni proxy del sistema o delle variabili d'ambiente.",
+      "savedImmediateV2": "Salvato. Tutte le richieste hanno effetto immediato; non è necessario riavviare.",
+      "gatewayHint": "Tutto il traffico WebView (inclusi i media) passa dal gateway Rust locale; le modifiche al proxy si applicano subito.",
+      "mobileGatewayHint": "Le richieste multimediali e dell'app vengono inoltrate da Rust; le pagine esterne incorporate si aprono nel browser di sistema."
     },
     "definitionPage": {
       "title": "Qualità predefinita"

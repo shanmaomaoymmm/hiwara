@@ -113,7 +113,16 @@
       "linuxSystemHint": "Linux에서 시스템 프록시는 HTTP_PROXY / HTTPS_PROXY 환경 변수만 읽으며 데스크톱 설정은 읽지 않습니다. 데스크톱 프록시에는 수동 프록시를 사용하세요.",
       "invalidAddress": "프록시 주소를 입력하세요",
       "testSuccess": "연결 성공 (HTTP {status}), {ms} ms 소요",
-      "testFailure": "연결 실패: {error}"
+      "testFailure": "연결 실패: {error}",
+      "modeHttp": "HTTP 프록시",
+      "modeSocks5": "SOCKS5 프록시",
+      "modeHttpTip": "동영상과 내장 페이지를 포함한 모든 요청이 Rust를 통해 아래 HTTP 프록시로 전달됩니다.",
+      "modeSocks5Tip": "동영상과 내장 페이지를 포함한 모든 요청이 Rust를 통해 아래 SOCKS5 프록시로 전달됩니다.",
+      "modeDirectTipV2": "모든 요청은 프록시 없이 Rust에서 서버로 직접 연결됩니다.",
+      "modeSystemTipV2": "모든 요청은 시스템 또는 환경 변수의 프록시 설정에 따라 Rust가 전달합니다.",
+      "savedImmediateV2": "저장되었습니다. 모든 요청에 즉시 적용되며 재시작이 필요하지 않습니다.",
+      "gatewayHint": "WebView의 모든 트래픽(미디어 포함)은 로컬 Rust 게이트웨이를 거치며 프록시 변경이 즉시 적용됩니다.",
+      "mobileGatewayHint": "미디어 및 앱 요청은 Rust가 전달하며, 내장된 외부 페이지는 시스템 브라우저에서 열립니다."
     },
     "definitionPage": {
       "title": "기본 화질"

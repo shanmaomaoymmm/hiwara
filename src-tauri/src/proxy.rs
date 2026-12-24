@@ -1,47 +1,76 @@
-//! 代理配置（系统 / 手动 / 无代理三档）。
+//! 代理配置（无代理 / 跟随系统 / HTTP / SOCKS5 四档）。
 //!
-//! 代理值有两个使用时机：
-//! - 启动阶段：WebView 代理只在创建窗口时生效，因此必须在 `run()` 之前读文件；
+//! 所有请求——包括 WebView 的视频流与内嵌网页——都先进入本地转发网关
+//! （见 `gateway.rs`），由这里的策略统一决定直连或走哪一层代理：
+//! - 启动阶段：读取磁盘配置，供 `run()` 把 WebView 指向本地网关；
 //!   那时还没有 `AppHandle`，用 dirs 按 Tauri 的 app_config_dir 规则直接算路径。
-//! - 运行阶段：命令读写同一份文件，reqwest 请求按当前内存态决定代理方式。
+//! - 运行阶段：网关与自定义 HTTP 命令共用同一份内存态，改设置后立即生效。
 
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
+use hyper_util::client::proxy::matcher::Matcher;
 use once_cell::sync::Lazy;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tauri::{AppHandle, Manager, Url};
 
 const PROXY_FILE_NAME: &str = "proxy.json";
 
 // 回环地址不走代理：aria2 RPC 等本地服务若被转发出去会直接失效。
-const NO_PROXY_HOSTS: &str = "localhost,127.0.0.1,::1";
+pub const NO_PROXY_HOSTS: &str = "localhost,127.0.0.1,::1";
 
 const TEST_TARGET: &str = "https://api.iwara.tv/videos?limit=1";
-
-/// 覆盖 additional_browser_args 时 wry 不再补它的默认参数，这里手动带齐再追加强制直连。
-#[cfg(windows)]
-pub const DIRECT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --no-proxy-server";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyMode {
+    /// 不使用代理服务器，Rust 直连目标
+    Direct,
     /// 跟随系统或环境变量里的代理设置，默认模式
     #[default]
     System,
-    /// 使用填写的代理地址
-    Manual,
-    /// 不使用任何代理
-    Direct,
+    /// HTTP 代理（CONNECT 隧道）
+    Http,
+    /// SOCKS5 代理
+    Socks5,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ProxySettings {
     #[serde(default)]
     pub mode: ProxyMode,
     #[serde(default)]
     pub url: String,
+}
+
+/// 兼容 PR #27 写入的旧配置：mode = "manual" 时按 URL 协议拆分为 http / socks5。
+impl<'de> Deserialize<'de> for ProxySettings {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            mode: String,
+            #[serde(default)]
+            url: String,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let (mode, url) = match raw.mode.as_str() {
+            "manual" => {
+                let mode = if raw.url.trim().to_ascii_lowercase().starts_with("socks5") {
+                    ProxyMode::Socks5
+                } else {
+                    ProxyMode::Http
+                };
+                (mode, raw.url)
+            }
+            "direct" => (ProxyMode::Direct, raw.url),
+            "http" => (ProxyMode::Http, raw.url),
+            "socks5" => (ProxyMode::Socks5, raw.url),
+            _ => (ProxyMode::System, raw.url),
+        };
+        Ok(Self { mode, url })
+    }
 }
 
 impl ProxySettings {
@@ -60,6 +89,26 @@ pub struct ProxyTestResult {
     pub error: Option<String>,
 }
 
+/// 网关为一次连接选出的上游出口。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProxyRoute {
+    /// Rust 与目标服务器直接建立 TCP 连接
+    Direct,
+    /// 通过 HTTP 代理（CONNECT / 绝对形式请求）
+    HttpProxy {
+        host: String,
+        port: u16,
+        auth: Option<String>,
+    },
+    /// 通过 SOCKS5 代理（RFC 1928）
+    Socks5Proxy {
+        host: String,
+        port: u16,
+        username: Option<String>,
+        password: Option<String>,
+    },
+}
+
 static SETTINGS: Lazy<RwLock<ProxySettings>> = Lazy::new(|| RwLock::new(ProxySettings::default()));
 
 /// 当前生效的代理配置（未加载时为默认值：系统代理）。
@@ -73,10 +122,6 @@ fn store(settings: ProxySettings) {
     }
 }
 
-fn desktop_config_file(identifier: &str) -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join(identifier).join(PROXY_FILE_NAME))
-}
-
 fn app_config_file(app: &AppHandle) -> Option<PathBuf> {
     app.path()
         .app_config_dir()
@@ -84,14 +129,7 @@ fn app_config_file(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join(PROXY_FILE_NAME))
 }
 
-/// 启动阶段读取配置，供 WebView 代理注入使用。
-pub fn startup_settings(identifier: &str) -> ProxySettings {
-    desktop_config_file(identifier)
-        .map(|path| read_file(&path))
-        .unwrap_or_default()
-}
-
-/// 应用启动后把磁盘配置载入内存，之后所有 reqwest 请求都按它走。
+/// 应用启动后把磁盘配置载入内存，之后所有请求都按它走。
 pub fn load_from_disk(app: &AppHandle) {
     let Some(path) = app_config_file(app) else {
         eprintln!("[proxy] 无法定位应用配置目录，代理配置未加载");
@@ -116,64 +154,188 @@ fn write_file(path: &Path, settings: &ProxySettings) -> Result<(), String> {
     }
     let text =
         serde_json::to_string_pretty(settings).map_err(|error| format!("序列化代理配置失败: {error}"))?;
-    std::fs::write(path, text).map_err(|error| format!("写入代理配置失败: {error}"))
+    std::fs::write(path, text).map_err(|error| format!("写入配置文件失败: {error}"))
 }
 
-/// 解析用户输入，缺协议时按 http 处理。
-fn parse_url(raw: &str) -> Option<Url> {
+/// 解析用户输入的代理地址，按所选模式补全协议并要求带端口。
+pub fn parse_url(raw: &str, mode: ProxyMode) -> Option<Url> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let with_scheme = if trimmed.contains("://") {
-        trimmed.to_string()
+    let (scheme, rest) = if let Some(pos) = trimmed.find("://") {
+        (&trimmed[..pos], &trimmed[pos + 3..])
     } else {
-        format!("http://{trimmed}")
+        match mode {
+            ProxyMode::Socks5 => ("socks5", trimmed),
+            _ => ("http", trimmed),
+        }
     };
-    let url = Url::parse(&with_scheme).ok()?;
-    match url.scheme() {
-        "http" | "https" | "socks5" | "socks5h" => {}
-        _ => return None,
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "socks5" | "socks5h") {
+        return None;
     }
+    if rest.is_empty() || rest.contains('/') || rest.contains('?') || rest.contains('#') {
+        return None;
+    }
+    let normalized_scheme = if scheme.eq_ignore_ascii_case("socks5h") {
+        "socks5"
+    } else if scheme.eq_ignore_ascii_case("https") {
+        "http"
+    } else {
+        scheme
+    };
+    let url = Url::parse(&format!("{normalized_scheme}://{rest}")).ok()?;
     url.host_str()?;
-    Some(url)
-}
-
-pub fn normalize(raw: &str) -> Option<String> {
-    parse_url(raw).map(|url| url.to_string())
-}
-
-/// WebView 只认 http / socks5 且必须带端口；只有手动模式返回地址，其它模式由调用方跳过注入。
-pub fn webview_proxy_url(settings: &ProxySettings) -> Option<Url> {
-    if settings.mode != ProxyMode::Manual {
-        return None;
-    }
-    let url = parse_url(&settings.url)?;
-    if !matches!(url.scheme(), "http" | "socks5") {
-        return None;
-    }
     url.port()?;
     Some(url)
 }
 
-/// 无代理模式下需要让 WebView 强制直连；系统模式不干预。
-pub fn webview_forces_direct(settings: &ProxySettings) -> bool {
-    settings.mode == ProxyMode::Direct
+pub fn normalize(raw: &str, mode: ProxyMode) -> Option<String> {
+    parse_url(raw, mode).map(|url| url.to_string())
+}
+
+fn is_loopback(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+        || host.starts_with("127.")
+        || host == "0:0:0:0:0:0:0:1"
+}
+
+fn bypass_proxy(host: &str) -> bool {
+    is_loopback(host) || host.eq_ignore_ascii_case("localhost")
+}
+
+/// 为一次目标连接决定上游出口，供 gateway 与 network 共用。
+pub fn route_for(host: &str, port: u16, is_https: bool, settings: &ProxySettings) -> ProxyRoute {
+    if bypass_proxy(host) {
+        return ProxyRoute::Direct;
+    }
+    match settings.mode {
+        ProxyMode::Direct => ProxyRoute::Direct,
+        ProxyMode::Http | ProxyMode::Socks5 => {
+            let Some(url) = parse_url(&settings.url, settings.mode) else {
+                return ProxyRoute::Direct;
+            };
+            let Some(proxy_host) = url.host_str() else {
+                return ProxyRoute::Direct;
+            };
+            let proxy_port = url.port().unwrap_or(match settings.mode {
+                ProxyMode::Socks5 => 1080,
+                _ => 80,
+            });
+            let (username, password) = decode_userinfo(&url);
+            if settings.mode == ProxyMode::Socks5 || url.scheme() == "socks5" {
+                ProxyRoute::Socks5Proxy {
+                    host: proxy_host.to_string(),
+                    port: proxy_port,
+                    username,
+                    password,
+                }
+            } else {
+                ProxyRoute::HttpProxy {
+                    host: proxy_host.to_string(),
+                    port: proxy_port,
+                    auth: basic_auth_header(username.as_deref(), password.as_deref()),
+                }
+            }
+        }
+        ProxyMode::System => {
+            let scheme = if is_https { "https" } else { "http" };
+            let target = format!("{scheme}://{host}:{port}");
+            let Ok(uri) = http::Uri::try_from(target) else {
+                return ProxyRoute::Direct;
+            };
+            let Some(intercept) = Matcher::from_system().intercept(&uri) else {
+                return ProxyRoute::Direct;
+            };
+            let proxy_uri = intercept.uri();
+            let Some(proxy_host) = proxy_uri.host() else {
+                return ProxyRoute::Direct;
+            };
+            let proxy_port = proxy_uri.port_u16().unwrap_or(if is_https { 443 } else { 80 });
+            let (username, password) = match intercept.raw_auth() {
+                Some((user, pass)) => (Some(user.to_string()), Some(pass.to_string())),
+                None => (None, None),
+            };
+            if matches!(proxy_uri.scheme_str(), Some("socks5" | "socks5h")) {
+                ProxyRoute::Socks5Proxy {
+                    host: proxy_host.to_string(),
+                    port: proxy_port,
+                    username,
+                    password,
+                }
+            } else {
+                ProxyRoute::HttpProxy {
+                    host: proxy_host.to_string(),
+                    port: proxy_port,
+                    auth: intercept.basic_auth().map(|value| value.to_str().unwrap_or("").to_string()),
+                }
+            }
+        }
+    }
+}
+
+fn decode_userinfo(url: &Url) -> (Option<String>, Option<String>) {
+    if url.username().is_empty() {
+        return (None, None);
+    }
+    (
+        Some(url.username().to_string()),
+        url.password().map(str::to_string),
+    )
+}
+
+/// 生成 Proxy-Authorization Basic 头（不引入额外 base64 依赖）。
+fn basic_auth_header(username: Option<&str>, password: Option<&str>) -> Option<String> {
+    let (Some(user), Some(pass)) = (username, password) else {
+        return None;
+    };
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let raw = format!("{user}:{pass}");
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 63) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    Some(format!("Basic {out}"))
 }
 
 fn apply_proxy(builder: reqwest::ClientBuilder, settings: &ProxySettings) -> reqwest::ClientBuilder {
     match settings.mode {
-        // reqwest 默认就会读取系统与环境变量里的代理
+        // reqwest 开启 system-proxy feature 后会读取系统/环境变量代理
         ProxyMode::System => builder,
         ProxyMode::Direct => builder.no_proxy(),
-        ProxyMode::Manual => {
-            let Some(url) = parse_url(&settings.url) else {
+        ProxyMode::Http | ProxyMode::Socks5 => {
+            let Some(url) = parse_url(&settings.url, settings.mode) else {
                 eprintln!("[proxy] 代理地址无法解析，按直连处理: {}", settings.url);
                 return builder.no_proxy();
             };
             match reqwest::Proxy::all(url) {
                 Ok(proxy) => {
-                    builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(NO_PROXY_HOSTS)))
+                    let no_proxy = std::env::var("NO_PROXY")
+                        .or_else(|_| std::env::var("no_proxy"))
+                        .unwrap_or_default();
+                    let skip = if no_proxy.is_empty() {
+                        NO_PROXY_HOSTS.to_string()
+                    } else {
+                        format!("{NO_PROXY_HOSTS},{no_proxy}")
+                    };
+                    builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&skip)))
                 }
                 Err(error) => {
                     eprintln!("[proxy] 代理不可用，按直连处理: {error}");
@@ -207,12 +369,12 @@ pub fn set_proxy_settings(
     let normalized = if url.trim().is_empty() {
         String::new()
     } else {
-        normalize(&url).ok_or_else(|| {
+        normalize(&url, mode).ok_or_else(|| {
             "代理地址格式不正确，需要带端口号的 http 或 socks5 地址".to_string()
         })?
     };
-    if mode == ProxyMode::Manual && normalized.is_empty() {
-        return Err("手动代理模式必须填写代理地址".to_string());
+    if matches!(mode, ProxyMode::Http | ProxyMode::Socks5) && normalized.is_empty() {
+        return Err("HTTP / SOCKS5 代理模式必须填写代理地址".to_string());
     }
     let settings = ProxySettings::new(mode, normalized);
     let path = app_config_file(&app).ok_or_else(|| "无法定位应用配置目录".to_string())?;
@@ -288,7 +450,6 @@ mod tests {
     use std::sync::mpsc;
 
     /// 本地离线代理：不回真实流量，只把 CONNECT 的目标地址交给测试线程。
-    /// 隧道里没有真实 TLS，请求本身必然失败，测试只关心代理有没有被用上。
     fn spawn_offline_connect_proxy() -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -321,7 +482,6 @@ mod tests {
             .unwrap()
     }
 
-    // 改环境变量会影响进程内并发跑的其它测试，涉及环境变量的测试串行执行
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     struct EnvGuard {
@@ -379,38 +539,64 @@ mod tests {
             .expect("真实请求失败")
     }
 
-    /// 离线测试：不依赖真实代理和 API 响应；覆盖协议补全、WebView 地址选择、CONNECT 走向、回环绕过。
     #[test]
     fn offline_proxy_parsing_and_routing() {
         assert_eq!(
-            normalize("proxy.example:8080").as_deref(),
+            normalize("proxy.example:8080", ProxyMode::Http).as_deref(),
             Some("http://proxy.example:8080/")
         );
         assert_eq!(
-            normalize("socks5://proxy.example:8080").as_deref(),
-            Some("socks5://proxy.example:8080")
+            normalize("proxy.example:1080", ProxyMode::Socks5).as_deref(),
+            Some("socks5://proxy.example:1080")
         );
-        assert_eq!(normalize("ftp://proxy.example:8080"), None);
+        assert_eq!(
+            normalize("socks5://proxy.example:1080", ProxyMode::Http).as_deref(),
+            Some("socks5://proxy.example:1080")
+        );
+        assert_eq!(normalize("ftp://proxy.example:8080", ProxyMode::Http), None);
+        assert_eq!(normalize("proxy.example", ProxyMode::Http), None);
 
-        let webview = |mode: ProxyMode, url: &str| {
-            webview_proxy_url(&ProxySettings::new(mode, url.to_string()))
-        };
-        assert!(webview(ProxyMode::Manual, "http://proxy.example:8080").is_some());
-        assert!(webview(ProxyMode::Manual, "socks5://proxy.example:8080").is_some());
-        assert!(webview(ProxyMode::System, "http://proxy.example:8080").is_none());
-        assert!(webview(ProxyMode::Direct, "http://proxy.example:8080").is_none());
-        assert!(webview(ProxyMode::Manual, "https://proxy.example:8080").is_none());
-        assert!(webview(ProxyMode::Manual, "http://proxy.example").is_none());
-        assert!(webview_forces_direct(&ProxySettings::new(ProxyMode::Direct, String::new())));
-        assert!(!webview_forces_direct(&ProxySettings::default()));
+        // 兼容旧版 manual 配置
+        let legacy_http: ProxySettings =
+            serde_json::from_str(r#"{"mode":"manual","url":"http://proxy.example:8080"}"#).unwrap();
+        assert_eq!(legacy_http.mode, ProxyMode::Http);
+        let legacy_socks: ProxySettings =
+            serde_json::from_str(r#"{"mode":"manual","url":"socks5://proxy.example:1080"}"#).unwrap();
+        assert_eq!(legacy_socks.mode, ProxyMode::Socks5);
+
+        let http_settings = ProxySettings::new(ProxyMode::Http, "http://proxy.example:8080".into());
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &http_settings),
+            ProxyRoute::HttpProxy {
+                host: "proxy.example".into(),
+                port: 8080,
+                auth: None,
+            }
+        );
+        assert_eq!(
+            route_for("127.0.0.1", 6800, false, &http_settings),
+            ProxyRoute::Direct
+        );
+        let socks_settings = ProxySettings::new(ProxyMode::Socks5, "socks5://proxy.example:1080".into());
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &socks_settings),
+            ProxyRoute::Socks5Proxy {
+                host: "proxy.example".into(),
+                port: 1080,
+                username: None,
+                password: None,
+            }
+        );
+        // 系统模式的路由取决于运行机器的系统/环境代理，这里只校验它会读取代理；
+        // 具体端口在下面的环境变量用例里断言。
 
         let (proxy_url, rx) = spawn_offline_connect_proxy();
-        let manual = client_builder_with(&ProxySettings::new(ProxyMode::Manual, proxy_url))
+        let http = client_builder_with(&ProxySettings::new(ProxyMode::Http, proxy_url))
             .timeout(Duration::from_secs(3))
             .build()
             .unwrap();
         runtime().block_on(async {
-            let _ = manual.get("https://api.iwara.tv/").send().await;
+            let _ = http.get("https://api.iwara.tv/").send().await;
         });
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(3)).expect("请求没有经过代理"),
@@ -418,12 +604,12 @@ mod tests {
         );
 
         let (proxy_url, rx) = spawn_offline_connect_proxy();
-        let manual = client_builder_with(&ProxySettings::new(ProxyMode::Manual, proxy_url))
+        let http = client_builder_with(&ProxySettings::new(ProxyMode::Http, proxy_url))
             .timeout(Duration::from_secs(2))
             .build()
             .unwrap();
         runtime().block_on(async {
-            let _ = manual.get("http://127.0.0.1:1/").send().await;
+            let _ = http.get("http://127.0.0.1:1/").send().await;
         });
         assert!(
             rx.recv_timeout(Duration::from_millis(500)).is_err(),
@@ -432,7 +618,7 @@ mod tests {
 
         let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let (proxy_url, rx) = spawn_offline_connect_proxy();
-        let env = EnvGuard::apply(&[
+        let _env = EnvGuard::apply(&[
             ("HTTPS_PROXY", Some(proxy_url.as_str())),
             ("ALL_PROXY", None),
             ("HTTP_PROXY", None),
@@ -448,7 +634,11 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(3)).expect("系统代理模式没有读取环境变量代理"),
             "api.iwara.tv:443"
         );
-        drop(env);
+        assert!(matches!(
+            route_for("api.iwara.tv", 443, true, &ProxySettings::default()),
+            ProxyRoute::HttpProxy { host, .. } if host == "127.0.0.1"
+        ));
+        drop(_env);
 
         let (proxy_url, rx) = spawn_offline_connect_proxy();
         let _env = EnvGuard::apply(&[
@@ -467,27 +657,33 @@ mod tests {
             rx.recv_timeout(Duration::from_millis(500)).is_err(),
             "无代理模式不应读取系统代理"
         );
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &ProxySettings::new(ProxyMode::Direct, String::new())),
+            ProxyRoute::Direct
+        );
     }
 
-    /// 需要真实手动代理：未设置 HIWARA_TEST_MANUAL_PROXY 时为空测试。
     #[test]
     fn real_manual_proxy() {
         let Some(proxy) = env_manual_proxy() else {
             eprintln!("跳过：未设置 HIWARA_TEST_MANUAL_PROXY");
             return;
         };
-        let response = request_target(&real_client(&ProxySettings::new(ProxyMode::Manual, proxy)));
+        let settings = if proxy.to_ascii_lowercase().starts_with("socks5") {
+            ProxySettings::new(ProxyMode::Socks5, proxy)
+        } else {
+            ProxySettings::new(ProxyMode::Http, proxy)
+        };
+        let response = request_target(&real_client(&settings));
         assert_ne!(response.status().as_u16(), 407, "代理要求认证");
     }
 
-    /// 测试者需要自行配置系统代理；未配置时，system 模式等同于无代理。
     #[test]
     fn real_system_proxy() {
         let response = request_target(&real_client(&ProxySettings::default()));
         assert_ne!(response.status().as_u16(), 407, "系统代理要求认证");
     }
 
-    /// 真实无代理：设置 HIWARA_TEST_NO_PROXY=1 后运行；直连失败本身就是需要覆盖的失败场景。
     #[test]
     fn real_direct() {
         if !no_proxy_enabled() {
@@ -499,18 +695,20 @@ mod tests {
         assert_ne!(response.status().as_u16(), 407);
     }
 
-    /// 需要真实手动代理，并自行配置系统代理；未设置 HIWARA_TEST_MANUAL_PROXY 时为空测试。
-    /// 依次在手动与 system 之间切换并连续请求；代理接线由 offline_proxy_parsing_and_routing 覆盖。
     #[test]
     fn real_switch_manual_and_system() {
         let Some(proxy) = env_manual_proxy() else {
             eprintln!("跳过：未设置 HIWARA_TEST_MANUAL_PROXY");
             return;
         };
+        let settings = if proxy.to_ascii_lowercase().starts_with("socks5") {
+            ProxySettings::new(ProxyMode::Socks5, proxy)
+        } else {
+            ProxySettings::new(ProxyMode::Http, proxy)
+        };
         for round in 1..=2 {
-            let manual =
-                request_target(&real_client(&ProxySettings::new(ProxyMode::Manual, proxy.clone())));
-            assert_ne!(manual.status().as_u16(), 407, "第 {round} 轮手动代理请求失败");
+            let manual = request_target(&real_client(&settings));
+            assert_ne!(manual.status().as_u16(), 407, "第 {round} 轮代理请求失败");
             let system = request_target(&real_client(&ProxySettings::default()));
             assert_ne!(system.status().as_u16(), 407, "第 {round} 轮 system 请求失败");
         }

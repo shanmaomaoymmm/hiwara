@@ -113,7 +113,16 @@
       "linuxSystemHint": "Linux ではシステムプロキシは HTTP_PROXY / HTTPS_PROXY などの環境変数のみを読み取り、デスクトップ設定は読み取りません。デスクトッププロキシには手動プロキシを使用してください。",
       "invalidAddress": "プロキシアドレスを入力してください",
       "testSuccess": "接続成功（HTTP {status}）、{ms} ms",
-      "testFailure": "接続失敗：{error}"
+      "testFailure": "接続失敗：{error}",
+      "modeHttp": "HTTP プロキシ",
+      "modeSocks5": "SOCKS5 プロキシ",
+      "modeHttpTip": "動画や埋め込みページを含むすべてのリクエストが、Rust 経由で下記の HTTP プロキシに転送されます。",
+      "modeSocks5Tip": "動画や埋め込みページを含むすべてのリクエストが、Rust 経由で下記の SOCKS5 プロキシに転送されます。",
+      "modeDirectTipV2": "すべてのリクエストはプロキシを使わず Rust からサーバーへ直接接続します。",
+      "modeSystemTipV2": "すべてのリクエストは、システムまたは環境変数のプロキシ設定に従って Rust が転送します。",
+      "savedImmediateV2": "保存しました。すべてのリクエストに即時反映され、再起動は不要です。",
+      "gatewayHint": "WebView のすべての通信（メディアを含む）はローカル Rust ゲートウェイを経由し、プロキシ変更は即時反映されます。",
+      "mobileGatewayHint": "メディアとアプリのリクエストは Rust が転送します。埋め込み外部ページはシステムブラウザーで開きます。"
     },
     "definitionPage": {
       "title": "デフォルト画質"

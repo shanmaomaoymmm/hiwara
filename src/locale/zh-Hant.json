@@ -113,7 +113,16 @@
       "linuxSystemHint": "Linux 的系統代理只讀取 HTTP_PROXY、HTTPS_PROXY 等環境變數，不讀取桌面代理設定；桌面代理請使用手動代理。",
       "invalidAddress": "請填寫代理位址",
       "testSuccess": "連線成功（HTTP {status}），耗時 {ms} ms",
-      "testFailure": "連線失敗：{error}"
+      "testFailure": "連線失敗：{error}",
+      "modeHttp": "HTTP 代理",
+      "modeSocks5": "SOCKS5 代理",
+      "modeHttpTip": "所有請求（含影片與內嵌網頁）均由 Rust 轉發至下方 HTTP 代理。",
+      "modeSocks5Tip": "所有請求（含影片與內嵌網頁）均由 Rust 轉發至下方 SOCKS5 代理。",
+      "modeDirectTipV2": "所有請求均由 Rust 直連伺服器，不使用任何代理。",
+      "modeSystemTipV2": "所有請求均由 Rust 依系統或環境變數中的代理設定轉發。",
+      "savedImmediateV2": "已儲存，所有請求立即生效，無須重新啟動。",
+      "gatewayHint": "WebView 的所有請求（含媒體）均經 Rust 本機閘道轉發，代理設定儲存後立即生效。",
+      "mobileGatewayHint": "媒體與應用程式請求由 Rust 轉發；內嵌第三方網頁將在系統瀏覽器中開啟。"
     },
     "definitionPage": {
       "title": "預設畫質"

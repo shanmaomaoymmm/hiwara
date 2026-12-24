@@ -65,10 +65,17 @@ watch(() => props.poster, async (newPoster) => {
   }
 }, { immediate: true });
 
-// 监听 src prop 变化
-watch(() => props.src, (newSrc) => {
+// 监听 src prop 变化：媒体地址统一经 Rust 本地网关转发，WebView 不直连媒体服务器
+watch(() => props.src, async (newSrc) => {
   if (newSrc) {
-    videoSrc.value = newSrc;
+    let forwarded = newSrc
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      forwarded = await invoke<string>('wrap_media_url', { url: newSrc })
+    } catch (error) {
+      console.error('获取媒体转发地址失败:', error)
+    }
+    videoSrc.value = forwarded;
     videoEnded.value = false; // 切换源时重置结束状态
     isState.value = 'loading' // 新源开始加载
     // src 动态变更后尝试自动播放（不能用 HTML autoplay 属性，因为初始化时已被空 src 消耗）
