@@ -47,3 +47,9 @@ futures-util = "0.3"
 [dev-dependencies]
 # tests 里手动搭 current_thread 运行时，用来验证代理请求路径
 tokio = { version = "1", features = ["rt", "net", "time"] }
+
+# MSVC 14.44 在 -Z7 下编译 ring / libsqlite3-sys 的 C 代码时可能报 cl D8050
+# （failed to get command line into debug records）。关闭依赖的调试信息即可绕开，
+# 保留本项目 crate 的调试符号，且不影响 release 构建。
+[profile.dev.package."*"]
+debug = 0
