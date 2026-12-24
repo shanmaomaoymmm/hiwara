@@ -24,15 +24,16 @@ const { autoPlay, definition, searchMode, aria2Switch, language } = storeToRefs(
 const showLogoutDialog = ref(false)
 
 // 代理模式由 Rust 侧持有，每次回到设置页重新读取，避免 keep-alive 缓存旧值
-type ProxyMode = 'system' | 'manual' | 'direct'
+type ProxyMode = 'direct' | 'system' | 'http' | 'socks5'
 const proxyMode = ref<ProxyMode>('system')
 const proxyModeLabel = computed(() => {
   const keys: Record<ProxyMode, string> = {
     system: 'setup.proxyPage.modeSystem',
-    manual: 'setup.proxyPage.modeManual',
-    direct: 'setup.proxyPage.modeDirect'
+    direct: 'setup.proxyPage.modeDirect',
+    http: 'setup.proxyPage.modeHttp',
+    socks5: 'setup.proxyPage.modeSocks5'
   }
-  return t(keys[proxyMode.value])
+  return t(keys[proxyMode.value] || keys.system)
 })
 async function refreshProxyState() {
   try {

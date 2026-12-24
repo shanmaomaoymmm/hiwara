@@ -32,7 +32,7 @@ const isMobile = isTauri() && /android|iphone|ipad|ipod/i.test(navigator.userAge
 const isLinux = isTauri() && /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent)
 // 平台默认模式：桌面跟随系统，移动端回到直连
 const platformDefaultMode: ProxyMode = isMobile ? 'direct' : 'system'
-// 所有请求（含 WebView 媒体与内嵌网页）都经 Rust 本地网关转发，四档模式全平台可用
+// 业务 API、图片与媒体流均经 Rust 层转发，内嵌外站网页由子 WebView 绑定本地网关，四档模式全平台可用
 const modeOrder: ProxyMode[] = isMobile
   ? ['direct', 'http', 'socks5']
   : ['system', 'direct', 'http', 'socks5']

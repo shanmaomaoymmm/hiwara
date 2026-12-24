@@ -521,24 +521,35 @@ use webview::{inject_webview_script, inject_webview_initialization_script};
 pub fn run() {
     let mut context = tauri::generate_context!();
 
-    // 先启动 Rust 本地转发网关：WebView 的所有外部流量（含媒体）都指向它，
+    // 部分 Windows 环境的 Edge WebView2 渲染进程在 AppContainer 沙箱下启动即崩溃
+    // （Breadcrumbs: StartNav1 -> ERR_ABORTED -> RenderProcessGone），表现为窗口白屏。
+    // 为 WebView2 追加 --no-sandbox，确保页面能稳定渲染。
+    #[cfg(target_os = "windows")]
+    for window in context.config_mut().app.windows.iter_mut() {
+        let args = window.additional_browser_args.get_or_insert_with(String::new);
+        if !args.contains("--no-sandbox") {
+            if !args.is_empty() {
+                args.push(' ');
+            }
+            args.push_str("--no-sandbox");
+        }
+    }
+
+    // 启动 Rust 本地转发网关：专门承接「与远程服务器的通信」，
     // 由 proxy.rs 的四档策略统一决定直连或经系统 / HTTP / SOCKS5 代理转发。
-    // 网关端口随机，必须在构造窗口配置之前拿到地址。
+    // 注意：主 WebView 加载的是应用自身页面（本地 devUrl / tauri.localhost），
+    // 不能给它设置 proxy_url，否则本地页面、IPC、HMR 等通信也会被一并劫持。
+    // 只有以下三类服务器通信会经 Rust 层：
+    //   1) 业务 API / 图片：invoke -> network.rs -> proxy::client_builder()
+    //   2) 媒体流：<video src="http://127.0.0.1:<port>/relay?url=...">
+    //   3) 内嵌外站子 WebView：create_embedded_webview 单独绑定网关代理
     match gateway::start() {
         Ok(url) => eprintln!("[gateway] 本地转发网关已启动: {url}"),
         Err(error) => eprintln!("[gateway] 启动失败: {error}"),
     }
-    #[cfg(desktop)]
-    if let Some(gateway_url) = gateway::url().and_then(|url| tauri::Url::parse(url).ok()) {
-        for window in context.config_mut().app.windows.iter_mut() {
-            window.proxy_url = Some(gateway_url.clone());
-            // 不覆盖 additional_browser_args：wry 会自动追加 --proxy-server=...
-        }
-    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())

@@ -1,9 +1,9 @@
 //! 代理配置（无代理 / 跟随系统 / HTTP / SOCKS5 四档）。
 //!
-//! 所有请求——包括 WebView 的视频流与内嵌网页——都先进入本地转发网关
-//! （见 `gateway.rs`），由这里的策略统一决定直连或走哪一层代理：
-//! - 启动阶段：读取磁盘配置，供 `run()` 把 WebView 指向本地网关；
-//!   那时还没有 `AppHandle`，用 dirs 按 Tauri 的 app_config_dir 规则直接算路径。
+//! 与远程服务器的通信——业务 API、图片、媒体流与内嵌外站网页——都经 Rust
+//! 本地转发网关（见 `gateway.rs`）或 `client_builder()`，由这里的策略统一决定
+//! 直连或走哪一层代理；应用自身的本地页面与 Tauri IPC 不受影响。
+//! - 启动阶段：`load_from_disk()` 用 `AppHandle` 读取磁盘配置；
 //! - 运行阶段：网关与自定义 HTTP 命令共用同一份内存态，改设置后立即生效。
 
 use std::path::{Path, PathBuf};
@@ -201,13 +201,14 @@ fn is_loopback(host: &str) -> bool {
         || host == "0:0:0:0:0:0:0:1"
 }
 
-fn bypass_proxy(host: &str) -> bool {
+/// 本机 / 回环地址：既绕过代理，也禁止进入服务器转发网关，避免自环或代理本地服务。
+pub fn is_local_target(host: &str) -> bool {
     is_loopback(host) || host.eq_ignore_ascii_case("localhost")
 }
 
 /// 为一次目标连接决定上游出口，供 gateway 与 network 共用。
 pub fn route_for(host: &str, port: u16, is_https: bool, settings: &ProxySettings) -> ProxyRoute {
-    if bypass_proxy(host) {
+    if is_local_target(host) {
         return ProxyRoute::Direct;
     }
     match settings.mode {

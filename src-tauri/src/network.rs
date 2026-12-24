@@ -2,7 +2,7 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
-use tauri_plugin_http::reqwest;
+use reqwest;
 
 // 引入处理 deflate 和 brotli 所需的库
 use brotli::Decompressor as BrotliDecoder;

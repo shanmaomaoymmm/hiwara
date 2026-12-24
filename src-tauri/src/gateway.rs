@@ -1,11 +1,13 @@
-//! Rust 本地转发网关。
+//! Rust 本地转发网关（仅用于「与远程服务器的通信」）。
 //!
-//! WebView 的所有外部请求（页面、脚本、图片、视频流、内嵌网页）都先连到
-//! `127.0.0.1:<port>`，再由 `proxy::route_for` 按「无代理 / 系统 / HTTP / SOCKS5」
-//! 决定直连或经代理转发；HTTPS 用 CONNECT 隧道透传，不需要 MITM 证书。
+//! 主 WebView 加载应用自身页面与 IPC，不经过本网关；只有以下服务器流量进入：
+//! - 内嵌外站子 WebView 的 proxy_url 指向本网关，由 `proxy::route_for` 按
+//!   「无代理 / 系统 / HTTP / SOCKS5」决定直连或经代理转发，HTTPS 用 CONNECT
+//!   隧道透传，不需要 MITM 证书；
+//! - 媒体元素请求 `/relay?url=<encoded>`，由 Rust 用 reqwest 转发并透传 Range
+//!   请求头，移动端（不支持 WebView proxy_url）同样走这条路径。
 //!
-//! 同时提供 `/relay?url=` 端点：媒体元素直接请求本地地址，由 Rust 用 reqwest
-//! 转发并透传 Range 请求头，确保移动端（不支持 WebView proxy_url）也不直连。
+//! 本机 / 回环目标一律拒绝，避免自环或误代理本地服务。
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
@@ -98,6 +100,11 @@ fn handle(mut client: TcpStream) {
         let Some((host, port)) = parse_host_port(target, 443) else {
             return;
         };
+        if proxy::is_local_target(&host) {
+            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
+        eprintln!("[gateway] CONNECT {host}:{port}");
         let route = proxy::route_for(&host, port, true, &proxy::current());
         let upstream = match connect_upstream(&route, &host, port) {
             Ok(stream) => stream,
@@ -131,8 +138,13 @@ fn handle(mut client: TcpStream) {
         let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
         return;
     };
+    if proxy::is_local_target(&host) {
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
+    eprintln!("[gateway] HTTP {method} http://{host}:{port}{origin_form}");
     let route = proxy::route_for(&host, port, false, &proxy::current());
-    let mut upstream = match connect_upstream(&route, &host, port) {
+    let mut upstream = match connect_http_upstream(&route, &host, port) {
         Ok(stream) => stream,
         Err(error) => {
             eprintln!("[gateway] HTTP {host}:{port} 失败: {error}");
@@ -140,7 +152,7 @@ fn handle(mut client: TcpStream) {
             return;
         }
     };
-    let forward = build_http_head(method, target, &origin_form, &headers, &host, port, &route);
+    let forward = build_http_head(method, &origin_form, &headers, &host, port, &route);
     if upstream.write_all(forward.as_bytes()).is_err() {
         return;
     }
@@ -219,17 +231,26 @@ fn parse_http_target(target: &str, headers: &[String]) -> Option<(String, u16, S
 
 fn build_http_head(
     method: &str,
-    target: &str,
     origin_form: &str,
     headers: &[String],
     host: &str,
     port: u16,
     route: &ProxyRoute,
 ) -> String {
-    // HTTP 代理需要绝对形式请求行；SOCKS5 与直连使用 origin-form。
-    let use_absolute = matches!(route, ProxyRoute::HttpProxy { .. }) && target.starts_with("http://");
+    // 直连 HTTP 代理时用绝对形式请求行（不先 CONNECT）；
+    // SOCKS5 与直连使用 origin-form。
+    let use_absolute = matches!(route, ProxyRoute::HttpProxy { .. });
     let request_target = if use_absolute {
-        format!("http://{}{origin_form}", format_host_port(host, port))
+        let authority = if port == 80 {
+            if host.contains(':') && !host.starts_with('[') {
+                format!("[{host}]")
+            } else {
+                host.to_string()
+            }
+        } else {
+            format_host_port(host, port)
+        };
+        format!("http://{authority}{origin_form}")
     } else {
         origin_form.to_string()
     };
@@ -263,6 +284,23 @@ fn build_http_head(
     }
     out.push_str("\r\n");
     out
+}
+
+/// 明文 HTTP 请求的上游连接：走 HTTP 代理时直接连代理并发送绝对形式请求，
+/// 不能再发 CONNECT（CONNECT 隧道内只允许 origin-form，否则上游会解析失败）。
+fn connect_http_upstream(route: &ProxyRoute, host: &str, port: u16) -> io::Result<TcpStream> {
+    match route {
+        ProxyRoute::HttpProxy {
+            host: proxy_host,
+            port: proxy_port,
+            ..
+        } => {
+            let stream = TcpStream::connect((proxy_host.as_str(), *proxy_port))?;
+            let _ = stream.set_nodelay(true);
+            Ok(stream)
+        }
+        _ => connect_upstream(route, host, port),
+    }
 }
 
 fn connect_upstream(route: &ProxyRoute, host: &str, port: u16) -> io::Result<TcpStream> {
@@ -418,6 +456,70 @@ fn socks5_handshake(
     Ok(())
 }
 
+/// 构造转发请求头：透传 Range/UA 等，并按 i.iwara.tv 防盗链规则补齐 Referer/X-Site。
+fn relay_request_headers(headers: &[String], original_url: &Url) -> Vec<(&'static str, String)> {
+    const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+    let mut out: Vec<(&'static str, String)> = vec![("Accept", "*/*".into())];
+    let mut referer: Option<String> = None;
+    let mut origin: Option<String> = None;
+    let mut user_agent: Option<String> = None;
+    for header in headers {
+        let Some((name, value)) = header.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match name.to_ascii_lowercase().as_str() {
+            "range" => out.push(("Range", value.to_string())),
+            "if-range" => out.push(("If-Range", value.to_string())),
+            "accept-language" => out.push(("Accept-Language", value.to_string())),
+            "user-agent" => user_agent = Some(value.to_string()),
+            "referer" => referer = Some(value.to_string()),
+            "origin" => origin = Some(value.to_string()),
+            _ => {}
+        }
+    }
+    out.push(("User-Agent", user_agent.unwrap_or_else(|| DEFAULT_UA.into())));
+
+    let host = original_url.host_str().unwrap_or("");
+    let host_of = |value: &str| {
+        Url::parse(value)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string))
+    };
+    let is_iwara_host = |host: &str| {
+        host == "iwara.tv"
+            || host.ends_with(".iwara.tv")
+            || host == "iwara.ai"
+            || host.ends_with(".iwara.ai")
+    };
+    if host.contains("iwara.tv") || host.contains("iwara.ai") {
+        let is_ai = referer
+            .as_deref()
+            .or(origin.as_deref())
+            .is_some_and(|value| value.contains("iwara.ai"))
+            || host.contains("iwara.ai");
+        let (site_referer, site) = if is_ai {
+            ("https://www.iwara.ai/", "www.iwara.ai")
+        } else {
+            ("https://www.iwara.tv/", "www.iwara.tv")
+        };
+        // 本地 devUrl / tauri:// 页面的 Referer 不能透传给 iwara，否则防盗链会返回 403
+        let trusted_referer = referer.filter(|value| host_of(value).is_some_and(|h| is_iwara_host(&h)));
+        out.push((
+            "Referer",
+            trusted_referer.unwrap_or_else(|| site_referer.into()),
+        ));
+        out.push(("X-Site", site.into()));
+    } else if let Some(referer) = referer {
+        if host_of(&referer)
+            .is_some_and(|value| !proxy::is_local_target(&value) && !is_iwara_host(&value))
+        {
+            out.push(("Referer", referer));
+        }
+    }
+    out
+}
+
 /// 媒体转发：`GET /relay?url=<encoded>`，透传 Range 与关键响应头。
 fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &[u8]) {
     let parsed = match Url::parse(&format!("http://127.0.0.1{target}")) {
@@ -432,18 +534,15 @@ fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &
         let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
         return;
     };
-    if !matches!(original_url.scheme(), "http" | "https") {
+    if !matches!(original_url.scheme(), "http" | "https")
+        || original_url
+            .host_str()
+            .is_none_or(proxy::is_local_target)
+    {
         let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
         return;
     }
-    let range = headers.iter().find_map(|header| {
-        let (name, value) = header.split_once(':')?;
-        if name.eq_ignore_ascii_case("range") {
-            Some(value.trim().to_string())
-        } else {
-            None
-        }
-    });
+    let forward_headers = relay_request_headers(headers, &original_url);
 
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -453,14 +552,14 @@ fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &
         Err(_) => return,
     };
     let result = runtime.block_on(async {
+        // 不设总超时：视频流是长连接，30s 总超时会截断播放；只限制建立连接的时间。
         let mut request = proxy::client_builder()
-            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| e.to_string())?
-            .get(original_url)
-            .header("Accept", "*/*");
-        if let Some(range) = range {
-            request = request.header("Range", range);
+            .get(original_url);
+        for (name, value) in forward_headers {
+            request = request.header(name, value);
         }
         request.send().await.map_err(|e| e.to_string())
     });
@@ -597,6 +696,55 @@ mod tests {
         let mut byte = [0u8; 1];
         upstream.read_exact(&mut byte).unwrap();
         assert_eq!(byte[0], b'Z');
+    }
+
+    #[test]
+    fn http_proxy_uses_absolute_form_without_connect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (head, _) = read_head(&mut stream).unwrap();
+            let _ = tx.send(String::from_utf8_lossy(&head).to_string());
+            let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
+        });
+        let route = ProxyRoute::HttpProxy {
+            host: "127.0.0.1".into(),
+            port,
+            auth: Some("Basic dXNlcjpwYXNz".into()),
+        };
+        let mut upstream = connect_http_upstream(&route, "api.iwara.tv", 80).unwrap();
+        let head = build_http_head(
+            "GET",
+            "/videos?limit=1",
+            &["Host: api.iwara.tv".into(), "Connection: keep-alive".into()],
+            "api.iwara.tv",
+            80,
+            &route,
+        );
+        upstream.write_all(head.as_bytes()).unwrap();
+        let received = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(received.starts_with("GET http://api.iwara.tv/videos?limit=1 HTTP/1.1"), "{received}");
+        assert!(received.contains("Proxy-Authorization: Basic dXNlcjpwYXNz"), "{received}");
+        assert!(!received.to_ascii_lowercase().contains("connection: keep-alive"), "{received}");
+    }
+
+    #[test]
+    fn relay_headers_add_iwara_referer_and_keep_range() {
+        let url = Url::parse("https://i.iwara.tv/image/thumbnail/abc/abc.jpg").unwrap();
+        let headers = vec![
+            "Range: bytes=0-1023".into(),
+            "Referer: http://127.0.0.1:1420/".into(),
+            "User-Agent: TestAgent/1.0".into(),
+            "Cookie: secret=1".into(),
+        ];
+        let out = relay_request_headers(&headers, &url);
+        assert!(out.contains(&("Range", "bytes=0-1023".into())));
+        assert!(out.contains(&("Referer", "https://www.iwara.tv/".into())));
+        assert!(out.contains(&("X-Site", "www.iwara.tv".into())));
+        assert!(out.contains(&("User-Agent", "TestAgent/1.0".into())));
+        assert!(!out.iter().any(|(name, _)| name.eq_ignore_ascii_case("cookie")));
     }
 
     #[test]

@@ -23,17 +23,6 @@
     "notification:default",
     "sql:default",
     "sql:allow-execute",
-    {
-      "identifier": "http:default",
-      "allow": [
-        {
-          "url": "https://api.iwara.tv/*"
-        },
-        {
-          "url": "https://api.github.com/*"
-        }
-      ]
-    },
     "dialog:default",
     "mwebview:default",
     "device:allow-open-file"
