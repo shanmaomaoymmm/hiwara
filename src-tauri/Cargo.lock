@@ -1725,6 +1725,7 @@ name = "hiwara"
 version = "0.3.8"
 dependencies = [
  "brotli 6.0.0",
+ "dirs",
  "flate2",
  "futures-util",
  "once_cell",

@@ -20,6 +20,7 @@ import setup_definition from '../views/setup/definition.vue';
 import setup_searchMode from '../views/setup/searchMode.vue';
 import setup_download from '../views/setup/download.vue';
 import setup_aria2 from '../views/setup/aria2.vue';
+import setup_proxy from '../views/setup/proxy.vue';
 import setup_language from '../views/setup/language.vue';
 import setup_about from '../views/setup/about.vue';
 
@@ -182,6 +183,12 @@ const routes: Array<RouteRecordRaw & { meta?: RouteMeta }> = [
     meta: { transition: 'stack', componentName: 'SetupAria2' },
   },
   {
+    path: '/setup/proxy',
+    name: 'SetupProxy',
+    component: setup_proxy,
+    meta: { transition: 'stack', componentName: 'SetupProxy' },
+  },
+  {
     path: '/setup/language',
     name: 'SetupLanguage',
     component: setup_language,
@@ -254,8 +261,8 @@ router.beforeEach(async (to, from) => {
   const { isLogin } = await import('../core/store');
   const isLoggedIn = isLogin().value;
 
-  // 无需登录即可访问的路径列表
-  const publicPaths = ['/login', '/setup/language'];
+  // 无需登录即可访问的路径列表（代理设置需要在登录前就能配置）
+  const publicPaths = ['/login', '/setup/language', '/setup/proxy'];
 
   // 如果未登录且目标不在公开路径列表中，重定向到登录页
   if (!isLoggedIn && !publicPaths.includes(to.path)) {

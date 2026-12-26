@@ -456,6 +456,7 @@ hdiutil create -volname "Hiwara" -srcfolder Hiwara.app -ov -format UDZO Hiwara-u
 * ✅ 论坛发帖 | Forum posting
 * ✅ 多语言支持 | Multi-language support
 * ✅ Aria2支持 | Aria2 support
+* ✅ 代理设置 | Proxy settings
 * ⬜ DLAN支持 | DLNA support
 * ⬜ DoH 支持 | DoH support
 * ⬜ 鸿蒙系统支持 | HarmonyOS support

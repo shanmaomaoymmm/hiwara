@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getDeviceInfo } from '../../plugins/deviceInfo'
 import { showShortToast } from '../../core/toast'
-import { getSendRequest } from '../../core/api'
+import { invoke } from '@tauri-apps/api/core'
 
 defineOptions({
   name: 'SetupAbout'
@@ -58,13 +58,25 @@ async function checkForUpdate() {
   
   isCheckingUpdate.value = true
   try {
-    const response = await getSendRequest('https://api.github.com/repos/shanmaomaoymmm/hiwara/releases/latest')
-    if (!response.ok) {
+    // 走 Rust 请求命令，跟其它 API 一样受代理设置影响
+    const response: any = await invoke('get_https_request', {
+      url: 'https://api.github.com/repos/shanmaomaoymmm/hiwara/releases/latest'
+    })
+    if (response.status < 200 || response.status >= 300) {
       showShortToast(t('setup.aboutPage.updateCheckFailed'))
       return
     }
-    
-    const remoteVersion = response.data?.tag_name || ''
+
+    let remoteVersion = ''
+    try {
+      remoteVersion = JSON.parse(response.data)?.tag_name || ''
+    } catch {
+      remoteVersion = ''
+    }
+    if (!remoteVersion) {
+      showShortToast(t('setup.aboutPage.updateCheckFailed'))
+      return
+    }
     latestVersion.value = remoteVersion
     
     const compare = compareVersions(version.value, remoteVersion)

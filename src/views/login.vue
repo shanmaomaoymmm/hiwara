@@ -131,9 +131,15 @@ async function login() {
 </script>
 <template>
   <div id="loginView">
-    <div class="language" @click="router.push('/setup/language')">
-      <font-awesome-icon icon="fa-solid fa-language" />
-      <span>{{ t('setup.language') }}</span>
+    <div class="top-links">
+      <div class="top-link" @click="router.push('/setup/proxy')">
+        <font-awesome-icon icon="fa-solid fa-network-wired" />
+        <span>{{ t('login.proxySettings') }}</span>
+      </div>
+      <div class="top-link" @click="router.push('/setup/language')">
+        <font-awesome-icon icon="fa-solid fa-language" />
+        <span>{{ t('setup.language') }}</span>
+      </div>
     </div>
     <div class="form">
       <div class="title">{{ t('login.title') }}</div>
@@ -208,18 +214,28 @@ async function login() {
   }
 }
 
-.language {
-  color: var(--color-text-muted-light);
-  padding: 12px;
-  cursor: pointer;
-  user-select: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.9rem;
+.top-links {
   position: absolute;
   top: env(safe-area-inset-top, 0);
   right: 0;
+  display: flex;
+  align-items: center;
+  z-index: 1;
+
+  .top-link {
+    color: var(--color-text-muted-light);
+    padding: 12px;
+    cursor: pointer;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9rem;
+
+    &:active {
+      opacity: 0.7;
+    }
+  }
 }
 
 .about {
