@@ -7,6 +7,7 @@ import { search, searchVideoByTag } from '../../core/api/video';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 import type { VInfiniteScroll } from 'vuetify/components'
 
 const aiStore = ai();
@@ -42,54 +43,102 @@ const videoState = ref<ListState>('loading');
 const listView = ref<InstanceType<typeof VInfiniteScroll>>();
 let scrollTop = 0;
 
+// 拉取指定页搜索视频
+async function fetchVideoPage(targetPage: number): Promise<VideoItem[]> {
+  // 根据搜索方式选择接口：标签搜索使用 /videos?tags=，否则使用 /search
+  const res = props.searchType === 'tag'
+    ? await searchVideoByTag(props.keyword, targetPage, aiStore.value)
+    : await search(props.keyword, targetPage, 'videos', aiStore.value);
+  console.log('视频搜索 API 返回值:', res);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.id,
+    title: item.title,
+    img: item.file ? `https://i.iwara.tv/image/thumbnail/${item.file.id}/thumbnail-${String(item.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
+    author: item.user?.name || item.user?.username || 'Unknown',
+    time: item.createdAt,
+    viewNum: item.numViews || 0,
+    likeNum: item.numLikes || 0,
+    longNum: item.file?.duration ?? 0,
+    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+  }));
+}
+
+const prefetcher = createPagePrefetcher<VideoItem>(fetchVideoPage);
+let activeLoad: Promise<boolean> | null = null;
+
+function resetResult() {
+  prefetcher.reset();
+  activeLoad = null;
+  videoIsLoading.value = false;
+  videoResult.value = [];
+  videoPage.value = 0;
+  videoHasFinished.value = false;
+  videoLoadMoreFailed.value = false;
+  videoState.value = 'loading';
+}
+
+// 追加下一页数据（供 @scroll 提前触发与 @load 兜底共享同一在途 Promise）
+function appendNextVideoPage(silent = false): Promise<boolean> {
+  if (activeLoad) return activeLoad;
+  videoIsLoading.value = true;
+  const token = prefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newVideos = await prefetcher.loadPage(videoPage.value);
+      if (newVideos === null || token !== prefetcher.getToken()) return false;
+
+      if (newVideos.length > 0) {
+        if (videoPage.value === 0 && videoState.value === 'loading') videoState.value = 'success';
+        videoResult.value = [...videoResult.value, ...newVideos];
+        videoPage.value++;
+        videoLoadMoreFailed.value = false;
+        prefetcher.prefetch(videoPage.value);
+        schedulePreloadFill(() => listView.value?.$el, () => {
+          if (videoState.value === 'success' && !videoHasFinished.value && !activeLoad)
+            appendNextVideoPage(true).catch(() => {});
+        });
+        return true;
+      } else {
+        videoHasFinished.value = true;
+        if (videoPage.value === 0 && videoState.value === 'loading') videoState.value = 'empty';
+        return false;
+      }
+    } catch (error) {
+      if (token !== prefetcher.getToken()) return false;
+      console.error('加载视频搜索结果失败:', error);
+      if (!silent) {
+        showShortToast(t('search.loadingVideoFailed'));
+        if (videoPage.value === 0 && videoState.value === 'loading')
+          videoState.value = 'failed';
+        else
+          videoLoadMoreFailed.value = true;
+      }
+      throw error;
+    } finally {
+      if (activeLoad === promise) activeLoad = null;
+      if (token === prefetcher.getToken()) videoIsLoading.value = false;
+    }
+  })();
+  activeLoad = promise;
+  return promise;
+}
+
 // 加载更多视频数据
 const loadMoreVideoData = async ({ done }: any = { done: () => { } }) => {
-  if (videoIsLoading.value || videoHasFinished.value) return;
-  videoIsLoading.value = true;
-
+  if (videoHasFinished.value) {
+    done('empty');
+    return;
+  }
+  const token = prefetcher.getToken();
   try {
-    // 根据搜索方式选择接口：标签搜索使用 /videos?tags=，否则使用 /search
-    const res = props.searchType === 'tag'
-      ? await searchVideoByTag(props.keyword, videoPage.value, aiStore.value)
-      : await search(props.keyword, videoPage.value, 'videos', aiStore.value);
-    console.log('视频搜索 API 返回值:', res);
-    if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-
-    if (res.data.results && res.data.results.length > 0) {
-      if (videoPage.value === 0 && videoState.value === 'loading') videoState.value = 'success';
-
-      const newVideos = res.data.results.map((item: any) => ({
-        id: item.id,
-        title: item.title,
-        img: item.file ? `https://i.iwara.tv/image/thumbnail/${item.file.id}/thumbnail-${String(item.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
-        author: item.user?.name || item.user?.username || 'Unknown',
-        time: item.createdAt,
-        viewNum: item.numViews || 0,
-        likeNum: item.numLikes || 0,
-        longNum: item.file?.duration ?? 0,
-        isR18: item.rating === 'ecchi' || item.rating === 'r18'
-      }));
-
-      videoResult.value = [...videoResult.value, ...newVideos];
-      videoPage.value++;
-      videoLoadMoreFailed.value = false;
-      done('ok');
-    } else {
-      videoHasFinished.value = true;
-      if (videoPage.value === 0 && videoState.value === 'loading') videoState.value = 'empty';
-      done('empty');
-    }
-  } catch (error) {
-    console.error('加载视频搜索结果失败:', error);
-    showShortToast(t('search.loadingVideoFailed'));
-    if (videoPage.value === 0 && videoState.value === 'loading') {
-      videoState.value = 'failed';
-    } else {
-      videoLoadMoreFailed.value = true;
-    }
+    const hasMore = await appendNextVideoPage(false);
+    if (token !== prefetcher.getToken()) return;
+    done(hasMore ? 'ok' : 'empty');
+  } catch {
+    if (token !== prefetcher.getToken()) return;
     done('error');
-  } finally {
-    videoIsLoading.value = false;
   }
 };
 
@@ -97,10 +146,7 @@ const loadMoreVideoData = async ({ done }: any = { done: () => { } }) => {
 const startSearch = () => {
   if (props.keyword && videoState.value === 'loading') {
     console.log('视频组件开始搜索:', props.keyword);
-    videoResult.value = [];
-    videoPage.value = 0;
-    videoHasFinished.value = false;
-    videoLoadMoreFailed.value = false;
+    resetResult();
     loadMoreVideoData();
   }
 };
@@ -109,11 +155,7 @@ const startSearch = () => {
 watch(() => props.keyword, (newKeyword) => {
   if (newKeyword && videoState.value !== 'loading') {
     console.log('视频组件关键词变化，重新搜索:', newKeyword);
-    videoResult.value = [];
-    videoPage.value = 1;
-    videoHasFinished.value = false;
-    videoLoadMoreFailed.value = false;
-    videoState.value = 'loading';
+    resetResult();
     loadMoreVideoData();
   }
 });
@@ -122,11 +164,7 @@ watch(() => props.keyword, (newKeyword) => {
 watch(() => props.searchType, () => {
   if (props.keyword && videoState.value !== 'loading') {
     console.log('视频组件搜索方式变化，重新搜索:', props.searchType, props.keyword);
-    videoResult.value = [];
-    videoPage.value = 0;
-    videoHasFinished.value = false;
-    videoLoadMoreFailed.value = false;
-    videoState.value = 'loading';
+    resetResult();
     loadMoreVideoData();
   }
 });
@@ -137,17 +175,16 @@ defineExpose({
 
 // 点击错误图片刷新数据
 const handleErrorClick = () => {
-  videoResult.value = [];
-  videoPage.value = 1;
-  videoHasFinished.value = false;
-  videoLoadMoreFailed.value = false;
-  videoState.value = 'loading';
+  resetResult();
   loadMoreVideoData();
 };
 
 // 滚动监听
 function handleScroll(e: Event): void {
-  scrollTop = (e.target as HTMLElement).scrollTop;
+  const target = e.target as HTMLElement;
+  scrollTop = target.scrollTop;
+  if (videoState.value === 'success' && !videoHasFinished.value && !activeLoad && isNearScrollBottom(target))
+    appendNextVideoPage(true).catch(() => {});
 }
 // 回到此页面时恢复滚动位置
 onActivated(() => {

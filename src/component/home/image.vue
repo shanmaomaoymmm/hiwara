@@ -13,6 +13,7 @@ import { getImageList as api_getImageList } from '../../core/api';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 import type { VInfiniteScroll } from 'vuetify/components'
 
 const aiStore = ai();
@@ -50,6 +51,12 @@ const loadMoreFailed = ref<boolean[]>(new Array(tabArray.value.length).fill(fals
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const state = ref<ListState[]>(new Array(tabArray.value.length).fill('loading'));
 
+// 每个 tab 独立的单页后台预取器与在途追加 Promise（须在 immediate watch 之前初始化）
+const prefetchers = Array.from({ length: tabArray.value.length }, (_, i) =>
+  createPagePrefetcher<ListItem>((targetPage) => fetchImagePage(i, targetPage))
+);
+const activeLoads = new Array<Promise<ListItem[] | null> | null>(tabArray.value.length).fill(null);
+
 let showBeen = false;
 const homeTab = inject('isTab') as { value: 'video' | 'image' | 'subscribe' | 'forum' | 'my' };
 watch(() => homeTab.value, (val) => {
@@ -80,6 +87,7 @@ const handleScroll = (index: number, event: Event) => {
   const target = event.target as HTMLElement;
   if (target) {
     scrollTopArray[index] = target.scrollTop;
+    if (isNearScrollBottom(target)) preloadNextPage(index);
   }
 };
 
@@ -120,17 +128,29 @@ onActivated(() => {
   });
 });
 
+// 滚近底部（距底 <= 1 屏）时提前消费预取页，失败时静默交由底部无限滚动兜底重试
+function preloadNextPage(index: number) {
+  if (state.value[index] !== 'success' || listMore.value[index] || activeLoads[index]) return;
+  const token = prefetchers[index].getToken();
+  getImageList(index, true).then((res) => {
+    if (res === null || token !== prefetchers[index].getToken()) return;
+    if (res.length === 0) listMore.value[index] = true;
+  }).catch(() => {});
+}
+
 // 初始获取图片列表数据
 function initGetImageListData() {
   const tabIndex = tabArray.value.findIndex(item => item.value === tab.value);
   if (state.value[tabIndex] === 'loading') {
+    const token = prefetchers[tabIndex].getToken();
     getImageList(tabIndex).then((res) => {
+      if (res === null || token !== prefetchers[tabIndex].getToken()) return;
       if (res.length > 0)
         state.value[tabIndex] = 'success';
       else
         state.value[tabIndex] = 'empty';
     }).catch(() => {
-      state.value[tabIndex] = 'failed';
+      if (token === prefetchers[tabIndex].getToken()) state.value[tabIndex] = 'failed';
     });
   }
 }
@@ -138,6 +158,8 @@ function initGetImageListData() {
 function refreshData() {
   const tabIndex = tabArray.value.findIndex(item => item.value === tab.value);
   if (tabIndex !== -1) {
+    prefetchers[tabIndex].reset();
+    activeLoads[tabIndex] = null;
     // 清空当前 Tab 的数据
     imageList.value[tabIndex] = [];
     page[tabIndex] = 0;
@@ -145,13 +167,15 @@ function refreshData() {
     loadMoreFailed.value[tabIndex] = false;
     state.value[tabIndex] = 'loading';
     // 重新获取数据
+    const token = prefetchers[tabIndex].getToken();
     getImageList(tabIndex).then((res) => {
+      if (res === null || token !== prefetchers[tabIndex].getToken()) return;
       if (res.length > 0)
         state.value[tabIndex] = 'success';
       else
         state.value[tabIndex] = 'empty';
     }).catch(() => {
-      state.value[tabIndex] = 'failed';
+      if (token === prefetchers[tabIndex].getToken()) state.value[tabIndex] = 'failed';
     });
   }
 }
@@ -164,55 +188,65 @@ function handleErrorClick(index: number) {
 }
 // 下滑列表到底追加数据
 async function loadMoreData({ done }: any, index: number) {
+  const token = prefetchers[index].getToken();
   getImageList(index).then((res) => {
+    if (res === null || token !== prefetchers[index].getToken()) return;
     if (res.length > 0) done('ok');
     else {
       listMore.value[index] = true;
       done('empty');
     }
   }).catch(() => {
+    if (token !== prefetchers[index].getToken()) return;
     loadMoreFailed.value[index] = true;
     done('error');
   });
 }
-// 获取图片列表
-async function getImageList(tabNum: number): Promise<any> {
-  try {
-    const sort = tabArray.value[tabNum].value;
-    const date = dateFilter.value; // 使用全局时间筛选条件
-    const res = await api_getImageList(page[tabNum], sort, aiStore.value, date, undefined);
-    console.log(`获取插画列表 - Tab:${tabNum}, Page:${page[tabNum]}, Sort:${sort}, Date:${date}`);
-    // console.log(res);
-    if (!res.ok)
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    if (res.data.results && res.data.results.length > 0) {
-      const newImages = res.data.results.map((item: any) => {
-        return {
-          id: item.id,
-          title: item.title,
-          img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
-          author: item.user?.name || item.user?.username || 'Unknown',
-          time: item.createdAt,
-          viewNum: item.numViews || 0,
-          likeNum: item.numLikes || 0,
-          longNum: item.numImages || 0,
-          isR18: item.rating === 'ecchi' || item.rating === 'r18'
-        };
-      });
-      // 追加数据
-      imageList.value[tabNum] = [...imageList.value[tabNum], ...newImages];
-      page[tabNum]++;
-      // 返回数据
-      return newImages
-    } else {
-      // 返回空数组
-      return []
+// 拉取指定页图片列表（供预取器与实时加载共用）
+async function fetchImagePage(tabNum: number, targetPage: number): Promise<ListItem[]> {
+  const sort = tabArray.value[tabNum].value;
+  const date = dateFilter.value; // 使用全局时间筛选条件
+  const res = await api_getImageList(targetPage, sort, aiStore.value, date, undefined);
+  console.log(`获取插画列表 - Tab:${tabNum}, Page:${targetPage}, Sort:${sort}, Date:${date}`);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.id,
+    title: item.title,
+    img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
+    author: item.user?.name || item.user?.username || 'Unknown',
+    time: item.createdAt,
+    viewNum: item.numViews || 0,
+    likeNum: item.numLikes || 0,
+    longNum: item.numImages || 0,
+    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+  }));
+}
+// 获取图片列表（优先消费预取缓冲，并静默预取下一页；并发调用复用同一在途 Promise）
+function getImageList(tabNum: number, silent = false): Promise<ListItem[] | null> {
+  if (activeLoads[tabNum]) return activeLoads[tabNum]!;
+  const token = prefetchers[tabNum].getToken();
+  const promise = (async () => {
+    try {
+      const newImages = await prefetchers[tabNum].loadPage(page[tabNum]);
+      if (newImages === null || token !== prefetchers[tabNum].getToken()) return null;
+      if (newImages.length > 0) {
+        imageList.value[tabNum] = [...imageList.value[tabNum], ...newImages];
+        page[tabNum]++;
+        prefetchers[tabNum].prefetch(page[tabNum]);
+        schedulePreloadFill(() => listRefs.value[tabNum]?.$el, () => preloadNextPage(tabNum));
+      }
+      return newImages;
+    } catch (error) {
+      console.error(`获取插画列表失败:`, error);
+      if (!silent) showShortToast('获取插画列表失败');
+      throw error;
+    } finally {
+      if (activeLoads[tabNum] === promise) activeLoads[tabNum] = null;
     }
-  } catch (error) {
-    console.error(`获取插画列表失败:`, error);
-    showShortToast('获取插画列表失败');
-    throw error;
-  }
+  })();
+  activeLoads[tabNum] = promise;
+  return promise;
 }
 
 // 全局时间筛选条件（对所有tab生效），格式：'2026' 或 '2026-1'，undefined表示全部年份
@@ -229,8 +263,9 @@ function openDateFilter() {
 // 时间选择器确认回调
 function handleDateConfirm(dateParam: string | undefined) {
   console.log('图片 - 时间筛选变更:', dateParam);
-  // 设置全局时间筛选条件
+  // 设置全局时间筛选条件，清空所有 tab 预取缓冲
   dateFilter.value = dateParam;
+  prefetchers.forEach(p => p.reset());
   // 刷新当前tab的数据
   refreshData();
 }

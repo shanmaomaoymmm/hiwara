@@ -2,7 +2,7 @@
 import notImg from '../static/img/not-img.jpg';
 import lossImg from '../static/img/loss.png';
 import iwaraSVG from '../assets/svg/iwara.svg'
-import { computed, type PropType, ref, onMounted } from 'vue';
+import { computed, type PropType, ref, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ai } from '../core/store';
@@ -202,24 +202,79 @@ const formattedLongNum = computed(() => {
 // 格式化后的时间显示
 const formattedTime = computed(() => formatTimeDisplay(props.data.time));
 
+const cardRef = ref<HTMLElement | null>(null);
+let observer: IntersectionObserver | null = null;
+let enterTimer: ReturnType<typeof setTimeout> | null = null;
+let imageLoadStarted = false;
+let isUnmounted = false;
+
 // 处理图片源，初始状态如果有图片链接则显示空字符串，等待 API 加载
 const displayImg = ref(props.data.img && props.data.img !== 'file-loss'
   ? '' // 初始为空，等待 API 加载完成
   : (props.data.img === 'file-loss' ? lossImg : notImg));
 
-onMounted(async () => {
-  if (props.data.img && props.data.img !== 'file-loss') {
-    // 使用 API 获取图片，避免直接从网页获取导致的 403 错误
-    try {
-      displayImg.value = await getImageIwara(props.data.img, aiStore.value);
-    } catch (error) {
-      // console.error('Failed to load image via API:', error);
-      // 如果 API 失败，尝试回退到直接 URL（可选，或者保持占位图/错误图）
-      // 这里为了用户体验，如果 API 失败，可以选择不更新 displayImg 保持占位图，或者显示错误图
-      // 根据原有逻辑 fallback to direct url，但通常直接 url 会 403，所以建议显示 notImg 或保持 placeholder
-      displayImg.value = notImg;
-    }
+function handleImageError() {
+  if (displayImg.value !== notImg) {
+    if (displayImg.value.startsWith('blob:')) URL.revokeObjectURL(displayImg.value);
+    displayImg.value = notImg;
   }
+}
+
+function clearEnterTimer() {
+  if (enterTimer !== null) {
+    clearTimeout(enterTimer);
+    enterTimer = null;
+  }
+}
+
+async function loadCoverImage() {
+  if (imageLoadStarted || !props.data.img || props.data.img === 'file-loss') return;
+  imageLoadStarted = true;
+  try {
+    const resolvedIsAI = props.isAI !== undefined ? props.isAI : aiStore.value;
+    const blobUrl = await getImageIwara(props.data.img, resolvedIsAI);
+    if (isUnmounted) {
+      if (blobUrl.startsWith('blob:')) URL.revokeObjectURL(blobUrl);
+      return;
+    }
+    displayImg.value = blobUrl;
+  } catch {
+    if (!isUnmounted) displayImg.value = notImg;
+  }
+}
+
+onMounted(() => {
+  if (!props.data.img || props.data.img === 'file-loss') return;
+  if (typeof IntersectionObserver !== 'undefined' && cardRef.value) {
+    // 卡片在视口附近驻留满 140ms 后再入队加载，快速划过时直接取消定时器
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          if (imageLoadStarted || enterTimer !== null) return;
+          enterTimer = setTimeout(() => {
+            enterTimer = null;
+            observer?.disconnect();
+            observer = null;
+            void loadCoverImage();
+          }, 140);
+        } else {
+          clearEnterTimer();
+        }
+      },
+      { rootMargin: '120px 0px' }
+    );
+    observer.observe(cardRef.value);
+  } else {
+    void loadCoverImage();
+  }
+});
+
+onBeforeUnmount(() => {
+  isUnmounted = true;
+  clearEnterTimer();
+  observer?.disconnect();
+  observer = null;
+  if (displayImg.value.startsWith('blob:')) URL.revokeObjectURL(displayImg.value);
 });
 
 async function clickCard() {
@@ -239,9 +294,17 @@ async function clickCard() {
 </script>
 
 <template>
-  <div class="card-button" v-ripple @click="clickCard">
-    <!-- 修改 src 绑定逻辑，确保初始显示正确，并添加 transition 实现淡入效果 -->
-    <v-img :src="displayImg" cover class="card-image" transition="fade-transition">
+  <div ref="cardRef" class="card-button" v-ripple @click="clickCard">
+    <div class="card-image">
+      <div class="placeholder">
+        <img :src="iwaraSVG" class="img" />
+      </div>
+      <img
+        v-if="displayImg"
+        :src="displayImg"
+        class="cover-img"
+        @error="handleImageError"
+      />
       <div class="info1">
         <div></div>
         <div class="isR18">
@@ -267,15 +330,7 @@ async function clickCard() {
           </span>
         </div>
       </div>
-      <template v-slot:placeholder>
-        <div class="placeholder">
-          <img :src="iwaraSVG" class="img" />
-        </div>
-      </template>
-      <template v-slot:error>
-        <img height="100%" :src="notImg" cover />
-      </template>
-    </v-img>
+    </div>
     <div class="title">
       <div>{{ props.data.title }}</div>
     </div>
@@ -309,12 +364,37 @@ async function clickCard() {
 
 .card-image {
   // aspect-ratio: 16 / 10;
+  position: relative;
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
   cursor: pointer;
   user-select: none;
 }
 
+.cover-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: cover-fade-in 0.2s ease;
+}
+
+@keyframes cover-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
   overflow: hidden;
   width: 100%;
   height: 100%;
@@ -329,6 +409,8 @@ async function clickCard() {
 }
 
 .info1 {
+  position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
   display: grid;

@@ -79,7 +79,10 @@ export function initDatabase(): Promise<void> {
           aria2_token TEXT,
           aria2_download TEXT,
           aria2_switch BOOLEAN,
-          max_concurrent_downloads INTEGER DEFAULT 2
+          max_concurrent_downloads INTEGER DEFAULT 2,
+          image_concurrency_min INTEGER DEFAULT 3,
+          image_concurrency_max INTEGER DEFAULT 12,
+          preload_screens INTEGER DEFAULT 2
         );`);
 
         // 根据平台获取合适的默认下载路径
@@ -106,7 +109,12 @@ export function initDatabase(): Promise<void> {
 
         await sqlDB.execute(`INSERT INTO setup (auto_play, reconnect, definition, search_mode, language, video_save_path, image_save_path, aria2_rpc, aria2_token, aria2_download, aria2_switch) VALUES (TRUE, 1, 'Source', 0, 'auto', ?, ?, '', '', '', FALSE);`, [videoSavePath, imageSavePath]);
       } else {
-        await migrateTable('setup', { max_concurrent_downloads: 'max_concurrent_downloads INTEGER DEFAULT 2' });
+        await migrateTable('setup', {
+          max_concurrent_downloads: 'max_concurrent_downloads INTEGER DEFAULT 2',
+          image_concurrency_min: 'image_concurrency_min INTEGER DEFAULT 3',
+          image_concurrency_max: 'image_concurrency_max INTEGER DEFAULT 12',
+          preload_screens: 'preload_screens INTEGER DEFAULT 2'
+        });
       }
 
       // 独立检查并创建视频历史表
@@ -332,7 +340,11 @@ export async function getSetupData(): Promise<any> {
         aria2_rpc: '',
         aria2_token: '',
         aria2_download: '~/Downloads/Iwara',
-        aria2_switch: false
+        aria2_switch: false,
+        max_concurrent_downloads: 2,
+        image_concurrency_min: 3,
+        image_concurrency_max: 12,
+        preload_screens: 2
       };
     }
   } catch (error) {
@@ -350,7 +362,11 @@ export async function getSetupData(): Promise<any> {
       aria2_rpc: '',
       aria2_token: '',
       aria2_download: '~/Downloads/Iwara',
-      aria2_switch: false
+      aria2_switch: false,
+      max_concurrent_downloads: 2,
+      image_concurrency_min: 3,
+      image_concurrency_max: 12,
+      preload_screens: 2
     };
   }
 }

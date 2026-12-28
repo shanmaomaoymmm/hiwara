@@ -3,6 +3,7 @@ import { ref, computed, onActivated, onDeactivated } from 'vue';
 import { ai } from '../../core/store';
 import { getFavoritesImageList } from '../../core/api';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 import MediaItem from '../MediaItem.vue';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
@@ -35,73 +36,87 @@ const imageLoadMoreFailed = ref(false);
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const imageState = ref<ListState>('loading');
 
+// 拉取指定页插画收藏
+async function fetchFavoritesImagePage(targetPage: number): Promise<ListItem[]> {
+  const res = await getFavoritesImageList(targetPage, aiStore.value);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.image.id,
+    title: item.image.title,
+    img: item.image.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.image.thumbnail.id}/${item.image.thumbnail.id}.jpg` : 'file-loss',
+    author: item.image.user?.name || item.image.user?.username || 'Unknown',
+    createTime: item.image.createdAt,
+    longNum: item.image.numImages || 0,
+    isR18: item.image.rating === 'ecchi' || item.image.rating === 'r18',
+    ai: item.image.siteId === 'iwara_ai', // 是否为AI站（依据 API 返回的 siteId 判定）
+    dateText: item.createdAt.split('T')[0], // 使用 createdAt 作为收藏日期
+    timestamp: new Date(item.createdAt).getTime() // 保留完整时间戳用于显示时间
+  }));
+}
+
+const prefetcher = createPagePrefetcher<ListItem>(fetchFavoritesImagePage);
+let activeLoad: Promise<boolean> | null = null;
+
+// 追加下一页数据（供 @scroll 提前触发与 @load 兜底共享同一在途 Promise）
+function appendNextImagePage(silent = false): Promise<boolean> {
+  if (activeLoad) return activeLoad;
+  imageIsLoading.value = true;
+  const token = prefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newItems = await prefetcher.loadPage(imagePage.value);
+      if (newItems === null || token !== prefetcher.getToken()) return false;
+
+      if (newItems.length > 0) {
+        if (imagePage.value === 0 && imageState.value === 'loading') imageState.value = 'success';
+        imageFavorites.value = [...imageFavorites.value, ...newItems];
+        imagePage.value++;
+        prefetcher.prefetch(imagePage.value);
+        schedulePreloadFill(() => imageListView.value?.$el, () => {
+          if (imageState.value === 'success' && !imageHasFinished.value && !activeLoad)
+            appendNextImagePage(true).catch(() => {});
+        });
+        return true;
+      } else {
+        imageHasFinished.value = true;
+        if (imagePage.value === 0 && imageState.value === 'loading') imageState.value = 'empty';
+        return false;
+      }
+    } catch (error) {
+      if (token !== prefetcher.getToken()) return false;
+      console.error('加载插画收藏失败:', error);
+      if (!silent) {
+        showShortToast('加载插画收藏失败');
+        if (imagePage.value === 0 && imageState.value === 'loading')
+          imageState.value = 'failed';
+        else
+          imageLoadMoreFailed.value = true;
+      }
+      throw error;
+    } finally {
+      if (activeLoad === promise) activeLoad = null;
+      if (token === prefetcher.getToken()) imageIsLoading.value = false;
+    }
+  })();
+  activeLoad = promise;
+  return promise;
+}
+
 // 加载更多插画数据
 const loadMoreImageData = async ({ done }: any = { done: () => { } }) => {
-  if (imageIsLoading.value || imageHasFinished.value) {
+  if (imageHasFinished.value) {
+    done('empty');
     return;
   }
-
-  imageIsLoading.value = true;
-
+  const token = prefetcher.getToken();
   try {
-    const res = await getFavoritesImageList(imagePage.value, aiStore.value);
-
-    if (!res.ok) {
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    }
-
-    if (res.data.results && res.data.results.length > 0) {
-      // 如果是第一页且之前是 loading 状态，更新为 success
-      if (imagePage.value === 0 && imageState.value === 'loading') {
-        imageState.value = 'success';
-      }
-
-      const newItems = res.data.results.map((item: any) => {
-        return {
-          id: item.image.id,
-          title: item.image.title,
-          img: item.image.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.image.thumbnail.id}/${item.image.thumbnail.id}.jpg` : 'file-loss',
-          author: item.image.user?.name || item.image.user?.username || 'Unknown',
-          time: item.image.createdAt,
-          viewNum: item.image.numViews || 0,
-          likeNum: item.image.numLikes || 0,
-          longNum: item.image.numImages || 0,
-          isR18: item.image.rating === 'ecchi' || item.image.rating === 'r18',
-          ai: item.image.siteId === 'iwara_ai', // 是否为AI站（依据 API 返回的 siteId 判定）
-          dateText: item.createdAt.split('T')[0], // 使用 createdAt 作为收藏日期
-          timestamp: new Date(item.createdAt).getTime() // 保留完整时间戳用于显示时间
-        };
-      });
-
-      // 追加数据
-      imageFavorites.value = [...imageFavorites.value, ...newItems];
-      imagePage.value++;
-
-      done('ok');
-    } else {
-      imageHasFinished.value = true;
-
-      // 如果还没开始加载（第一页）且没有数据，更新为 empty
-      if (imagePage.value === 0 && imageState.value === 'loading') {
-        imageState.value = 'empty';
-      }
-
-      done('empty');
-    }
-  } catch (error) {
-    console.error('加载插画收藏失败:', error);
-    showShortToast('加载插画收藏失败');
-
-    // 如果是第一页加载失败，更新为 failed
-    if (imagePage.value === 0 && imageState.value === 'loading') {
-      imageState.value = 'failed';
-    } else {
-      // 翻页加载失败，设置失败标记
-      imageLoadMoreFailed.value = true;
-    }
+    const hasMore = await appendNextImagePage(false);
+    if (token !== prefetcher.getToken()) return;
+    done(hasMore ? 'ok' : 'empty');
+  } catch {
+    if (token !== prefetcher.getToken()) return;
     done('error');
-  } finally {
-    imageIsLoading.value = false;
   }
 };
 
@@ -112,6 +127,9 @@ const loadImageDataInternal = async () => {
 
 // 刷新数据
 const refreshData = () => {
+  prefetcher.reset();
+  activeLoad = null;
+  imageIsLoading.value = false;
   // 清空插画列表数据
   imageFavorites.value = [];
   imagePage.value = 0;
@@ -156,6 +174,8 @@ function handleImageScroll(event: Event): void {
   const target = event.target as HTMLElement;
   if (target) {
     imageScrollTop = target.scrollTop;
+    if (imageState.value === 'success' && !imageHasFinished.value && !activeLoad && isNearScrollBottom(target))
+      appendNextImagePage(true).catch(() => {});
   }
 }
 

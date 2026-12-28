@@ -7,6 +7,7 @@ import { getImageList as api_getImageList } from '../../core/api';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 
 const aiStore = ai();
 const { t } = useI18n();
@@ -29,6 +30,7 @@ interface ListItem {
   isR18: boolean;
 }
 
+const listView = ref<any>(null);
 const imageList = ref<ListItem[]>([]);
 let imageListPage = 0;
 const imageListMore = ref(false); // 插画加载到底
@@ -37,6 +39,38 @@ const imageLoadMoreFailed = ref(false); // 插画加载失败
 // 聚合状态：'failed' | 'empty' | 'loading' | 'success'
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const imageState = ref<ListState>('loading');
+
+// 拉取指定页用户插画
+async function fetchImagePage(targetPage: number): Promise<ListItem[]> {
+  const res = await api_getImageList(targetPage, 'date', aiStore.value, undefined, props.uid);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.id,
+    title: item.title,
+    img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
+    author: item.user?.name || item.user?.username || 'Unknown',
+    time: item.createdAt,
+    viewNum: item.numViews || 0,
+    likeNum: item.numLikes || 0,
+    longNum: item.numImages || 0,
+    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+  }));
+}
+
+const prefetcher = createPagePrefetcher<ListItem>(fetchImagePage);
+let activeLoad: Promise<ListItem[] | null> | null = null;
+
+function handleScroll(e: Event): void {
+  const target = e.target as HTMLElement;
+  if (imageState.value === 'success' && !imageListMore.value && !activeLoad && isNearScrollBottom(target)) {
+    const token = prefetcher.getToken();
+    getImageList(true).then((res) => {
+      if (res === null || token !== prefetcher.getToken()) return;
+      if (res.length === 0) imageListMore.value = true;
+    }).catch(() => {});
+  }
+}
 
 // 监听 uid 变化，重新加载数据
 watch(() => props.uid, () => {
@@ -51,6 +85,8 @@ watch(refreshToken, () => {
 
 // 刷新数据
 function refreshData() {
+  prefetcher.reset();
+  activeLoad = null;
   // 清空插画列表数据
   imageList.value = [];
   imageListPage = 0;
@@ -58,13 +94,15 @@ function refreshData() {
   imageLoadMoreFailed.value = false;
   imageState.value = 'loading';
   // 获取插画列表数据
+  const token = prefetcher.getToken();
   getImageList().then((res) => {
+    if (res === null || token !== prefetcher.getToken()) return;
     if (res.length > 0)
       imageState.value = 'success';
     else
       imageState.value = 'empty';
   }).catch(() => {
-    imageState.value = 'failed';
+    if (token === prefetcher.getToken()) imageState.value = 'failed';
   });
 }
 
@@ -75,52 +113,49 @@ function handleImageErrorClick() {
 
 // 下滑列表到底追加数据
 async function imageListHandleScrollToEnd({ done }: any) {
+  const token = prefetcher.getToken();
   getImageList().then((res) => {
+    if (res === null || token !== prefetcher.getToken()) return;
     if (res.length > 0) done('ok');
     else {
       imageListMore.value = true;
       done('empty');
     }
   }).catch(() => {
+    if (token !== prefetcher.getToken()) return;
     imageLoadMoreFailed.value = true;
     done('error');
   });
 }
 
 // 获取插画列表
-async function getImageList(): Promise<any> {
-  try {
-    const res = await api_getImageList(imageListPage, 'date', aiStore.value, undefined, props.uid);
-    if (!res.ok)
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    if (res.data.results && res.data.results.length > 0) {
-      const newImages = res.data.results.map((item: any) => {
-        return {
-          id: item.id,
-          title: item.title,
-          img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
-          author: item.user?.name || item.user?.username || 'Unknown',
-          time: item.createdAt,
-          viewNum: item.numViews || 0,
-          likeNum: item.numLikes || 0,
-          longNum: item.numImages || 0,
-          isR18: item.rating === 'ecchi' || item.rating === 'r18'
-        };
-      });
-      // 追加数据
-      imageList.value = [...imageList.value, ...newImages];
-      imageListPage++;
-      // 返回数据
+function getImageList(silent = false): Promise<ListItem[] | null> {
+  if (activeLoad) return activeLoad;
+  const token = prefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newImages = await prefetcher.loadPage(imageListPage);
+      if (newImages === null || token !== prefetcher.getToken()) return null;
+      if (newImages.length > 0) {
+        imageList.value = [...imageList.value, ...newImages];
+        imageListPage++;
+        prefetcher.prefetch(imageListPage);
+        schedulePreloadFill(() => listView.value?.$el, () => {
+          if (imageState.value === 'success' && !imageListMore.value && !activeLoad)
+            getImageList(true).catch(() => {});
+        });
+      }
       return newImages;
-    } else {
-      // 返回空数组
-      return [];
+    } catch (error) {
+      console.error(`获取插画列表失败:`, error);
+      if (!silent) showShortToast(t('common.fetchImageListFailed'));
+      throw error;
+    } finally {
+      if (activeLoad === promise) activeLoad = null;
     }
-  } catch (error) {
-    console.error(`获取插画列表失败:`, error);
-    showShortToast(t('common.fetchImageListFailed'));
-    throw error;
-  }
+  })();
+  activeLoad = promise;
+  return promise;
 }
 </script>
 
@@ -135,8 +170,8 @@ async function getImageList(): Promise<any> {
     <div v-else-if="imageState === 'loading'" class="loading">
       <loadingHuawu>数据加载中</loadingHuawu>
     </div>
-    <v-infinite-scroll v-else color="#00796B" @load="imageListHandleScrollToEnd" :disabled="imageListMore"
-      class="list-view">
+    <v-infinite-scroll v-else ref="listView" color="#00796B" @load="imageListHandleScrollToEnd" :disabled="imageListMore"
+      class="list-view" @scroll="handleScroll">
       <div class="grid">
         <template v-for="item in imageList" :key="item.id">
           <cardButton type="image" :data="{

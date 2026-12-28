@@ -18,7 +18,7 @@ useAutoStatusBar({ cssVar: '--color-primary-90' })
 const { t } = useI18n()
 const router = useRouter()
 const setup = setupStore()
-const { autoPlay, definition, searchMode, aria2Switch, language } = storeToRefs(setup)
+const { autoPlay, definition, searchMode, aria2Switch, language, imageConcurrencyMin, imageConcurrencyMax, preloadScreens } = storeToRefs(setup)
 
 // 退出登录确认弹窗
 const showLogoutDialog = ref(false)
@@ -151,6 +151,13 @@ const getLanguageLabel = (lang: string) => {
     <div class="item" @click="routerGoTo('/setup/download')">
       <div class="label">{{ t('setup.downloadSettings') }}</div>
       <div class="value">
+        <font-awesome-icon icon="fa-solid fa-angle-right" />
+      </div>
+    </div>
+    <div class="item" @click="routerGoTo('/setup/imageLoad')">
+      <div class="label">{{ t('setup.imageLoadSettings') }}</div>
+      <div class="value">
+        <span>{{ preloadScreens > 0 ? t('setup.preloadScreensShort', { n: preloadScreens }) : t('setup.disabled') }} · {{ imageConcurrencyMin }}~{{ imageConcurrencyMax }}</span>
         <font-awesome-icon icon="fa-solid fa-angle-right" />
       </div>
     </div>

@@ -7,6 +7,7 @@ import { getVideoList as api_getVideoList } from '../../core/api';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 
 const aiStore = ai();
 const { t } = useI18n();
@@ -29,6 +30,7 @@ interface ListItem {
   isR18: boolean;
 }
 
+const listView = ref<any>(null);
 const videoList = ref<ListItem[]>([]);
 let videoListPage = 0;
 const videoListMore = ref(false); // 视频加载到底
@@ -37,6 +39,38 @@ const videoLoadMoreFailed = ref(false); // 视频加载失败
 // 聚合状态：'failed' | 'empty' | 'loading' | 'success'
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const videoState = ref<ListState>('loading');
+
+// 拉取指定页用户视频
+async function fetchVideoPage(targetPage: number): Promise<ListItem[]> {
+  const res = await api_getVideoList(targetPage, 'date', aiStore.value, undefined, props.uid);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.id,
+    title: item.title,
+    img: item.file ? `https://i.iwara.tv/image/thumbnail/${item.file.id}/thumbnail-${String(item.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
+    author: item.user?.name || item.user?.username || 'Unknown',
+    time: item.createdAt,
+    viewNum: item.numViews || 0,
+    likeNum: item.numLikes || 0,
+    longNum: item.file?.duration ?? 0,
+    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+  }));
+}
+
+const prefetcher = createPagePrefetcher<ListItem>(fetchVideoPage);
+let activeLoad: Promise<ListItem[] | null> | null = null;
+
+function handleScroll(e: Event): void {
+  const target = e.target as HTMLElement;
+  if (videoState.value === 'success' && !videoListMore.value && !activeLoad && isNearScrollBottom(target)) {
+    const token = prefetcher.getToken();
+    getVideoList(true).then((res) => {
+      if (res === null || token !== prefetcher.getToken()) return;
+      if (res.length === 0) videoListMore.value = true;
+    }).catch(() => {});
+  }
+}
 
 // 监听 uid 变化，重新加载数据
 watch(() => props.uid, () => {
@@ -51,6 +85,8 @@ watch(refreshToken, () => {
 
 // 刷新数据
 function refreshData() {
+  prefetcher.reset();
+  activeLoad = null;
   // 清空视频列表数据
   videoList.value = [];
   videoListPage = 0;
@@ -58,13 +94,15 @@ function refreshData() {
   videoLoadMoreFailed.value = false;
   videoState.value = 'loading';
   // 获取视频列表数据
+  const token = prefetcher.getToken();
   getVideoList().then((res) => {
+    if (res === null || token !== prefetcher.getToken()) return;
     if (res.length > 0)
       videoState.value = 'success';
     else
       videoState.value = 'empty';
   }).catch(() => {
-    videoState.value = 'failed';
+    if (token === prefetcher.getToken()) videoState.value = 'failed';
   });
 }
 
@@ -75,52 +113,49 @@ function handleVideoErrorClick() {
 
 // 下滑列表到底追加数据
 async function videoListHandleScrollToEnd({ done }: any) {
+  const token = prefetcher.getToken();
   getVideoList().then((res) => {
+    if (res === null || token !== prefetcher.getToken()) return;
     if (res.length > 0) done('ok');
     else {
       videoListMore.value = true;
       done('empty');
     }
   }).catch(() => {
+    if (token !== prefetcher.getToken()) return;
     videoLoadMoreFailed.value = true;
     done('error');
   });
 }
 
 // 获取视频列表
-async function getVideoList(): Promise<any> {
-  try {
-    const res = await api_getVideoList(videoListPage, 'date', aiStore.value, undefined, props.uid);
-    if (!res.ok)
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    if (res.data.results && res.data.results.length > 0) {
-      const newVideos = res.data.results.map((item: any) => {
-        return {
-          id: item.id,
-          title: item.title,
-          img: item.file ? `https://i.iwara.tv/image/thumbnail/${item.file.id}/thumbnail-${String(item.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
-          author: item.user?.name || item.user?.username || 'Unknown',
-          time: item.createdAt,
-          viewNum: item.numViews || 0,
-          likeNum: item.numLikes || 0,
-          longNum: item.file?.duration ?? 0,
-          isR18: item.rating === 'ecchi' || item.rating === 'r18'
-        };
-      });
-      // 追加数据
-      videoList.value = [...videoList.value, ...newVideos];
-      videoListPage++;
-      // 返回数据
+function getVideoList(silent = false): Promise<ListItem[] | null> {
+  if (activeLoad) return activeLoad;
+  const token = prefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newVideos = await prefetcher.loadPage(videoListPage);
+      if (newVideos === null || token !== prefetcher.getToken()) return null;
+      if (newVideos.length > 0) {
+        videoList.value = [...videoList.value, ...newVideos];
+        videoListPage++;
+        prefetcher.prefetch(videoListPage);
+        schedulePreloadFill(() => listView.value?.$el, () => {
+          if (videoState.value === 'success' && !videoListMore.value && !activeLoad)
+            getVideoList(true).catch(() => {});
+        });
+      }
       return newVideos;
-    } else {
-      // 返回空数组
-      return [];
+    } catch (error) {
+      console.error(`获取视频列表失败:`, error);
+      if (!silent) showShortToast(t('common.fetchVideoListFailed'));
+      throw error;
+    } finally {
+      if (activeLoad === promise) activeLoad = null;
     }
-  } catch (error) {
-    console.error(`获取视频列表失败:`, error);
-    showShortToast(t('common.fetchVideoListFailed'));
-    throw error;
-  }
+  })();
+  activeLoad = promise;
+  return promise;
 }
 </script>
 
@@ -135,8 +170,8 @@ async function getVideoList(): Promise<any> {
     <div v-else-if="videoState === 'loading'" class="loading">
       <loadingHuawu>数据加载中</loadingHuawu>
     </div>
-    <v-infinite-scroll v-else color="#00796B" @load="videoListHandleScrollToEnd" :disabled="videoListMore"
-      class="list-view">
+    <v-infinite-scroll v-else ref="listView" color="#00796B" @load="videoListHandleScrollToEnd" :disabled="videoListMore"
+      class="list-view" @scroll="handleScroll">
       <div class="grid">
         <template v-for="item in videoList" :key="item.id">
           <cardButton type="video" :data="{

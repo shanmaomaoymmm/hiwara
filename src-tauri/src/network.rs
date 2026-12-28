@@ -35,11 +35,7 @@ pub struct BinaryHttpResponse {
 
 #[tauri::command]
 pub async fn send_https_request(params: RequestParams) -> Result<HttpResponse, String> {
-    let client = crate::proxy::client_builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = crate::proxy::shared_http_client()?;
 
     // 默认使用GET方法
     let method = if params.method.is_empty() {
@@ -86,10 +82,12 @@ pub async fn send_https_request(params: RequestParams) -> Result<HttpResponse, S
         request_builder = request_builder.body(body);
     }
 
-    let response = request_builder
-        .send()
-        .await
-        .map_err(|e| format!("Request failed: {}", e))?;
+    let response = request_builder.send().await.map_err(|e| {
+        if crate::proxy::current().mode == crate::proxy::ProxyMode::System {
+            crate::proxy::invalidate_shared_client();
+        }
+        format!("Request failed: {}", e)
+    })?;
 
     let status = response.status().as_u16();
     let mut response_headers = HashMap::new();
@@ -161,11 +159,7 @@ fn decode_response_body(
 pub async fn send_https_request_binary(
     params: RequestParams,
 ) -> Result<BinaryHttpResponse, String> {
-    let client = crate::proxy::client_builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = crate::proxy::shared_http_client()?;
 
     // 默认使用GET方法
     let method = if params.method.is_empty() {
@@ -212,10 +206,12 @@ pub async fn send_https_request_binary(
         request_builder = request_builder.body(body);
     }
 
-    let response = request_builder
-        .send()
-        .await
-        .map_err(|e| format!("Request failed: {}", e))?;
+    let response = request_builder.send().await.map_err(|e| {
+        if crate::proxy::current().mode == crate::proxy::ProxyMode::System {
+            crate::proxy::invalidate_shared_client();
+        }
+        format!("Request failed: {}", e)
+    })?;
 
     let status = response.status().as_u16();
     let mut response_headers = HashMap::new();

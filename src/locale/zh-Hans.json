@@ -34,6 +34,8 @@
     "defaultDefinition": "默认清晰度",
     "defaultSearchMode": "默认搜索模式",
     "downloadSettings": "下载设置",
+    "imageLoadSettings": "加载设置",
+    "preloadScreensShort": "{n} 屏",
     "aria2Settings": "Aria2设置",
     "proxySettings": "代理设置",
     "language": "语言（Language）",
@@ -126,6 +128,15 @@
       "selectVideoPath": "选择视频保存路径",
       "selectImagePath": "选择图片保存路径",
       "maxConcurrent": "同时下载数量"
+    },
+    "imageLoadPage": {
+      "title": "加载设置",
+      "preloadScreens": "列表预加载屏数",
+      "minConcurrency": "封面最小并发数",
+      "maxConcurrency": "封面最大并发数",
+      "preloadHint": "按当前屏幕高度动态预加载列表条目（默认 2 屏，设为 0 关闭提前预加载）；不同尺寸设备会自动填满对应屏数的条目，封面图仍仅在滚近视口时加载。",
+      "hint": "列表封面图会在最小与最大并发之间自适应调节：网络顺畅时自动提升至上限，触发站点限流或超时时自动回落至下限并冷却重试。所有设置修改后立即生效。",
+      "resetDefault": "恢复默认"
     },
     "languagePage": {
       "title": "语言（Language）",
