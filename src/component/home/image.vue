@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import searchBar from '../../component/home/searchBar.vue';
 import cardButton from '../../component/cardButton.vue';
-import DateFilter from './DateFilter.vue';
+import FilterDrawer from '../FilterDrawer.vue';
+import FilterIcon from '../FilterIcon.vue';
+import { tagFilter, matchesTagFilter, tagIds, tagFilterSignature, isTagInvalidError } from '../../core/tagFilter';
 // import test1Img from '../../static/img/test1.jpg';
 import { ref, computed, onActivated, watch, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -38,6 +40,7 @@ interface ListItem {
   likeNum: number;
   longNum: number;
   isR18: boolean;
+  tags: string[];
 }
 
 const imageList = ref<ListItem[][]>(Array.from({ length: tabArray.value.length }, () => []));
@@ -51,6 +54,10 @@ const loadMoreFailed = ref<boolean[]>(new Array(tabArray.value.length).fill(fals
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const state = ref<ListState[]>(new Array(tabArray.value.length).fill('loading'));
 
+// 标签筛选：包含标签交给服务端按 AND 过滤，排除标签在本地过滤
+const filter = tagFilter();
+const hasMorePages = ref<boolean[]>(new Array(tabArray.value.length).fill(true));
+
 // 每个 tab 独立的单页后台预取器与在途追加 Promise（须在 immediate watch 之前初始化）
 const prefetchers = Array.from({ length: tabArray.value.length }, (_, i) =>
   createPagePrefetcher<ListItem>((targetPage) => fetchImagePage(i, targetPage))
@@ -58,11 +65,27 @@ const prefetchers = Array.from({ length: tabArray.value.length }, (_, i) =>
 const activeLoads = new Array<Promise<ListItem[] | null> | null>(tabArray.value.length).fill(null);
 
 let showBeen = false;
+let lastAppliedFilterSig = tagFilterSignature(filter.include, filter.exclude);
 const homeTab = inject('isTab') as { value: 'video' | 'image' | 'subscribe' | 'forum' | 'my' };
+
+// 跨页面 / 跨 Tab 修改全局 tagFilter 后，回到本页时同步刷新列表
+function syncFilterIfChanged() {
+  const currentSig = tagFilterSignature(filter.include, filter.exclude);
+  if (showBeen && currentSig !== lastAppliedFilterSig) {
+    lastAppliedFilterSig = currentSig;
+    refreshData();
+  }
+}
+
 watch(() => homeTab.value, (val) => {
-  if (val === 'image' && !showBeen) {
-    initGetImageListData();
-    showBeen = true;
+  if (val === 'image') {
+    if (!showBeen) {
+      lastAppliedFilterSig = tagFilterSignature(filter.include, filter.exclude);
+      initGetImageListData();
+      showBeen = true;
+    } else {
+      syncFilterIfChanged();
+    }
   }
 }, { immediate: true });
 
@@ -126,15 +149,16 @@ onActivated(() => {
     if (el)
       el.$el.scrollTop = scrollTopArray[index];
   });
+  if (homeTab.value === 'image') syncFilterIfChanged();
 });
 
-// 滚近底部（距底 <= 1 屏）时提前消费预取页，失败时静默交由底部无限滚动兜底重试
+// 滚近底部（距底 <= 目标预加载屏数）时提前消费预取页，失败时静默交由底部无限滚动兜底重试
 function preloadNextPage(index: number) {
   if (state.value[index] !== 'success' || listMore.value[index] || activeLoads[index]) return;
   const token = prefetchers[index].getToken();
   getImageList(index, true).then((res) => {
     if (res === null || token !== prefetchers[index].getToken()) return;
-    if (res.length === 0) listMore.value[index] = true;
+    if (res.length === 0 && !hasMorePages.value[index]) listMore.value[index] = true;
   }).catch(() => {});
 }
 
@@ -145,7 +169,7 @@ function initGetImageListData() {
     const token = prefetchers[tabIndex].getToken();
     getImageList(tabIndex).then((res) => {
       if (res === null || token !== prefetchers[tabIndex].getToken()) return;
-      if (res.length > 0)
+      if (res.length > 0 || hasMorePages.value[tabIndex])
         state.value[tabIndex] = 'success';
       else
         state.value[tabIndex] = 'empty';
@@ -154,23 +178,24 @@ function initGetImageListData() {
     });
   }
 }
-// 刷新数据
+// 刷新数据：筛选条件对所有 tab 生效，全部重置，切到哪个 tab 再按需加载
 function refreshData() {
+  lastAppliedFilterSig = tagFilterSignature(filter.include, filter.exclude);
   const tabIndex = tabArray.value.findIndex(item => item.value === tab.value);
+  prefetchers.forEach(p => p.reset());
+  activeLoads.fill(null);
+  imageList.value = imageList.value.map(() => []);
+  page = new Array(tabArray.value.length).fill(0);
+  hasMorePages.value = new Array(tabArray.value.length).fill(true);
+  listMore.value = new Array(tabArray.value.length).fill(false);
+  loadMoreFailed.value = new Array(tabArray.value.length).fill(false);
+  state.value = new Array(tabArray.value.length).fill('loading');
   if (tabIndex !== -1) {
-    prefetchers[tabIndex].reset();
-    activeLoads[tabIndex] = null;
-    // 清空当前 Tab 的数据
-    imageList.value[tabIndex] = [];
-    page[tabIndex] = 0;
-    listMore.value[tabIndex] = false;
-    loadMoreFailed.value[tabIndex] = false;
-    state.value[tabIndex] = 'loading';
     // 重新获取数据
     const token = prefetchers[tabIndex].getToken();
     getImageList(tabIndex).then((res) => {
       if (res === null || token !== prefetchers[tabIndex].getToken()) return;
-      if (res.length > 0)
+      if (res.length > 0 || hasMorePages.value[tabIndex])
         state.value[tabIndex] = 'success';
       else
         state.value[tabIndex] = 'empty';
@@ -192,7 +217,10 @@ async function loadMoreData({ done }: any, index: number) {
   getImageList(index).then((res) => {
     if (res === null || token !== prefetchers[index].getToken()) return;
     if (res.length > 0) done('ok');
-    else {
+    else if (hasMorePages.value[index]) {
+      // 这一页全被排除规则隐藏，但服务器还有下一页，继续允许滚动加载
+      done('ok');
+    } else {
       listMore.value[index] = true;
       done('empty');
     }
@@ -206,11 +234,13 @@ async function loadMoreData({ done }: any, index: number) {
 async function fetchImagePage(tabNum: number, targetPage: number): Promise<ListItem[]> {
   const sort = tabArray.value[tabNum].value;
   const date = dateFilter.value; // 使用全局时间筛选条件
-  const res = await api_getImageList(targetPage, sort, aiStore.value, date, undefined);
-  console.log(`获取插画列表 - Tab:${tabNum}, Page:${targetPage}, Sort:${sort}, Date:${date}`);
+  const include = filter.include;
+  const res = await api_getImageList(targetPage, sort, aiStore.value, date, undefined, include);
+  console.log(`获取插画列表 - Tab:${tabNum}, Page:${targetPage}, Sort:${sort}, Date:${date}, Include:${include.join(',')}`);
   if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-  if (!res.data.results || res.data.results.length === 0) return [];
-  return res.data.results.map((item: any) => ({
+  const results = res.data.results;
+  if (!Array.isArray(results) || results.length === 0) return [];
+  return results.map((item: any) => ({
     id: item.id,
     title: item.title,
     img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
@@ -219,7 +249,8 @@ async function fetchImagePage(tabNum: number, targetPage: number): Promise<ListI
     viewNum: item.numViews || 0,
     likeNum: item.numLikes || 0,
     longNum: item.numImages || 0,
-    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+    isR18: item.rating === 'ecchi' || item.rating === 'r18',
+    tags: tagIds(item.tags)
   }));
 }
 // 获取图片列表（优先消费预取缓冲，并静默预取下一页；并发调用复用同一在途 Promise）
@@ -228,18 +259,33 @@ function getImageList(tabNum: number, silent = false): Promise<ListItem[] | null
   const token = prefetchers[tabNum].getToken();
   const promise = (async () => {
     try {
-      const newImages = await prefetchers[tabNum].loadPage(page[tabNum]);
-      if (newImages === null || token !== prefetchers[tabNum].getToken()) return null;
-      if (newImages.length > 0) {
-        imageList.value[tabNum] = [...imageList.value[tabNum], ...newImages];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const rawImages = await prefetchers[tabNum].loadPage(page[tabNum]);
+        if (rawImages === null || token !== prefetchers[tabNum].getToken()) return null;
+        if (rawImages.length === 0) {
+          hasMorePages.value[tabNum] = false;
+          return [];
+        }
         page[tabNum]++;
-        prefetchers[tabNum].prefetch(page[tabNum]);
-        schedulePreloadFill(() => listRefs.value[tabNum]?.$el, () => preloadNextPage(tabNum));
+        const visible = rawImages.filter((item: ListItem) =>
+          matchesTagFilter(item.tags, filter.include, filter.exclude)
+        );
+        if (visible.length > 0) {
+          imageList.value[tabNum] = [...imageList.value[tabNum], ...visible];
+          prefetchers[tabNum].prefetch(page[tabNum]);
+          schedulePreloadFill(() => listRefs.value[tabNum]?.$el, () => preloadNextPage(tabNum));
+          return visible;
+        }
       }
-      return newImages;
+      prefetchers[tabNum].prefetch(page[tabNum]);
+      return [];
     } catch (error) {
       console.error(`获取插画列表失败:`, error);
-      if (!silent) showShortToast('获取插画列表失败');
+      if (!silent) {
+        showShortToast(
+          filter.include.length > 0 && isTagInvalidError(error) ? t('filter.tagInvalid') : '获取插画列表失败'
+        );
+      }
       throw error;
     } finally {
       if (activeLoads[tabNum] === promise) activeLoads[tabNum] = null;
@@ -252,21 +298,21 @@ function getImageList(tabNum: number, silent = false): Promise<ListItem[] | null
 // 全局时间筛选条件（对所有tab生效），格式：'2026' 或 '2026-1'，undefined表示全部年份
 const dateFilter = ref<string | undefined>(undefined);
 
-// 时间选择器组件引用
-const dateFilterRef = ref<InstanceType<typeof DateFilter> | null>(null);
+// 已应用的筛选条件数量（标签 + 日期），用于图标角标
+const filterCount = computed(() => filter.include.length + filter.exclude.length + (dateFilter.value ? 1 : 0));
 
-// 打开时间选择器
-function openDateFilter() {
-  dateFilterRef.value?.openDrawer();
+// 筛选抽屉引用
+const filterDrawerRef = ref<InstanceType<typeof FilterDrawer> | null>(null);
+
+// 打开筛选抽屉
+function openFilterDrawer() {
+  filterDrawerRef.value?.openDrawer();
 }
 
-// 时间选择器确认回调
-function handleDateConfirm(dateParam: string | undefined) {
-  console.log('图片 - 时间筛选变更:', dateParam);
-  // 设置全局时间筛选条件，清空所有 tab 预取缓冲
+// 筛选确认回调：日期与标签都已写入状态，刷新全部 tab
+function handleFilterConfirm(dateParam: string | undefined) {
+  console.log('图片 - 筛选变更:', dateParam, '包含:', filter.include, '排除:', filter.exclude);
   dateFilter.value = dateParam;
-  prefetchers.forEach(p => p.reset());
-  // 刷新当前tab的数据
   refreshData();
 }
 
@@ -284,17 +330,17 @@ function handleDateConfirm(dateParam: string | undefined) {
             </v-tab>
           </v-tabs>
           
-          <!-- 触发按钮 -->
-          <div class="rigth" @click="openDateFilter">
-            <font-awesome-icon icon="fa-solid fa-align-right" />
+          <!-- 筛选入口 -->
+          <div class="rigth" :class="{ active: filter.active || filterCount > 0 }" @click="openFilterDrawer">
+            <FilterIcon :count="filterCount" />
           </div>
         </div>
         <v-divider></v-divider>
       </div>
     </div>
     
-    <!-- 时间筛选器组件 -->
-    <DateFilter ref="dateFilterRef" v-model="dateFilter" @confirm="handleDateConfirm" />
+    <!-- 筛选抽屉：日期 + 包含/排除标签 -->
+    <FilterDrawer ref="filterDrawerRef" v-model="dateFilter" @confirm="handleFilterConfirm" />
     
     <!-- 替换为 Swiper -->
     <swiper class="tabs-window" :slides-per-view="1" :space-between="0" @swiper="onSwiper"
@@ -371,6 +417,10 @@ function handleDateConfirm(dateParam: string | undefined) {
         cursor: pointer;
         color: var(--color-text-muted);
         
+        &.active {
+          color: var(--color-text-primary);
+        }
+
         &:active {
           opacity: 0.6;
         }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue';
+import { ref, watch, onMounted, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Swiper, SwiperSlide } from 'swiper/vue';
 import type { Swiper as SwiperType } from 'swiper';
@@ -7,6 +7,9 @@ import 'swiper/swiper-bundle.css';
 import SearchVideo from './video.vue';
 import SearchImage from './image.vue';
 import SearchUsers from './users.vue';
+import FilterDrawer from '../FilterDrawer.vue';
+import FilterIcon from '../FilterIcon.vue';
+import { tagFilter } from '../../core/tagFilter';
 
 const { t } = useI18n();
 
@@ -21,6 +24,36 @@ const swiperInstance = ref<SwiperType>();
 const videoRef = ref<InstanceType<typeof SearchVideo>>();
 const imageRef = ref<InstanceType<typeof SearchImage>>();
 const usersRef = ref<InstanceType<typeof SearchUsers>>();
+
+// 标签筛选（与首页共用同一份临时状态）
+const filter = tagFilter();
+// 已应用的筛选条件数量（标签），用于图标角标
+const filterCount = computed(() => filter.include.length + filter.exclude.length);
+const filterDrawerRef = ref<InstanceType<typeof FilterDrawer> | null>(null);
+
+function openFilterDrawer() {
+  filterDrawerRef.value?.openDrawer();
+}
+
+// 筛选变化后重载当前激活 tab，未激活 tab 仅重置状态待切换时按需加载；用户 tab 不受影响
+function handleFilterConfirm() {
+  reloadAll();
+}
+
+// 供搜索页在标签变化后主动重载
+function reloadAll() {
+  if (tab.value === 'video') {
+    videoRef.value?.reload();
+    imageRef.value?.reset();
+  } else if (tab.value === 'image') {
+    imageRef.value?.reload();
+    videoRef.value?.reset();
+  } else {
+    videoRef.value?.reset();
+    imageRef.value?.reset();
+  }
+}
+defineExpose({ reload: reloadAll });
 
 // 监听 tab 变化，控制 Swiper 切换并触发数据加载
 watch(tab, (newVal) => {
@@ -65,13 +98,21 @@ onMounted(() => {
 <template>
   <div class="content">
     <div class="tabs">
-      <v-tabs v-model="tab" color="#00796B" align-tabs="center" density="compact" grow>
-        <v-tab value="video">{{ t('search.videoTab') }}</v-tab>
-        <v-tab value="image">{{ t('search.imageTab') }}</v-tab>
-        <v-tab value="user">{{ t('search.userTab') }}</v-tab>
-      </v-tabs>
+      <div class="tabs-elements">
+        <v-tabs v-model="tab" color="#00796B" align-tabs="center" density="compact" grow class="left">
+          <v-tab value="video">{{ t('search.videoTab') }}</v-tab>
+          <v-tab value="image">{{ t('search.imageTab') }}</v-tab>
+          <v-tab value="user">{{ t('search.userTab') }}</v-tab>
+        </v-tabs>
+        <div class="right" :class="{ active: filter.active || filterCount > 0 }" @click="openFilterDrawer">
+          <FilterIcon :count="filterCount" />
+        </div>
+      </div>
       <v-divider></v-divider>
     </div>
+
+    <!-- 筛选抽屉：搜索页只有标签，没有日期 -->
+    <FilterDrawer ref="filterDrawerRef" :show-date="false" @confirm="handleFilterConfirm" />
     
     <swiper class="tabs-window" :slides-per-view="1" :space-between="0" @swiper="onSwiper" @slide-change="onSlideChange">
       <swiper-slide>
@@ -103,6 +144,32 @@ onMounted(() => {
   background-color: var(--color-white-80);
   box-shadow: var(--shadow-tab-bar);
   backdrop-filter: blur(10px);
+
+  .tabs-elements {
+    display: flex;
+    align-items: center;
+
+    .left {
+      flex: 1;
+    }
+
+    .right {
+      width: 36px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      color: var(--color-text-muted);
+
+      &.active {
+        color: var(--color-text-primary);
+      }
+
+      &:active {
+        opacity: 0.6;
+      }
+    }
+  }
 
   .v-tabs--density-compact {
     --v-tabs-height: 36px;

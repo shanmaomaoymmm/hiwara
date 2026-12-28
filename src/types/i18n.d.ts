@@ -7,6 +7,7 @@ declare module 'vue-i18n' {
   export interface DefineLocaleMessage {
     common: typeof import('../locale/zh-Hans.json')['common'];
     setup: typeof import('../locale/zh-Hans.json')['setup'];
+    filter: typeof import('../locale/zh-Hans.json')['filter'];
     home: typeof import('../locale/zh-Hans.json')['home'];
     history: typeof import('../locale/zh-Hans.json')['history'];
     login: typeof import('../locale/zh-Hans.json')['login'];

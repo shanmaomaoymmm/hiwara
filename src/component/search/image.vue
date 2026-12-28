@@ -5,6 +5,7 @@ import cardButton from '../cardButton.vue';
 import { ai } from '../../core/store';
 import { search } from '../../core/api/video';
 import { searchImageByTag } from '../../core/api/image';
+import { tagFilter, matchesTagFilter, tagIds, isTagInvalidError } from '../../core/tagFilter';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
@@ -29,6 +30,7 @@ interface ImageItem {
   viewNum: number;
   likeNum: number;
   isR18: boolean;
+  tags: string[];
 }
 
 const imageResult = ref<ImageItem[]>([]);
@@ -36,6 +38,9 @@ const imagePage = ref(0);
 const imageLoadMoreFailed = ref(false);
 const imageIsLoading = ref(false);
 const imageHasFinished = ref(false);
+
+// 标签筛选：标签模式把包含标签并入 tags 参数，两种模式都在本地过滤排除项
+const filter = tagFilter();
 
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const imageState = ref<ListState>('loading');
@@ -45,14 +50,19 @@ let scrollTop = 0;
 
 // 拉取指定页搜索插画
 async function fetchImagePage(targetPage: number): Promise<ImageItem[]> {
-  // 根据搜索方式选择接口：标签搜索使用 /images?tags=，否则使用 /search
+  const include = filter.include;
+  // 标签模式：包含标签并入服务器 tags 参数（AND）；关键词模式：包含标签在本地校验
+  const tags = [...new Set([props.keyword, ...include].filter(Boolean))];
+  if (props.searchType === 'tag' && tags.length === 0) return [];
+
   const res = props.searchType === 'tag'
-    ? await searchImageByTag(props.keyword, targetPage, aiStore.value)
+    ? await searchImageByTag(tags, targetPage, aiStore.value)
     : await search(props.keyword, targetPage, 'images', aiStore.value);
   console.log('插画搜索 API 返回值:', res);
   if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-  if (!res.data.results || res.data.results.length === 0) return [];
-  return res.data.results.map((item: any) => ({
+  const results = res.data.results;
+  if (!Array.isArray(results) || results.length === 0) return [];
+  return results.map((item: any) => ({
     id: item.id,
     title: item.title,
     img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
@@ -60,13 +70,15 @@ async function fetchImagePage(targetPage: number): Promise<ImageItem[]> {
     time: item.createdAt,
     viewNum: item.numViews || 0,
     likeNum: item.numLikes || 0,
-    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+    isR18: item.rating === 'ecchi' || item.rating === 'r18',
+    tags: tagIds(item.tags)
   }));
 }
 
 const prefetcher = createPagePrefetcher<ImageItem>(fetchImagePage);
 let activeLoad: Promise<boolean> | null = null;
 
+// 重置结果状态（重置预取器代际号以丢弃在途旧响应）
 function resetResult() {
   prefetcher.reset();
   activeLoad = null;
@@ -85,30 +97,40 @@ function appendNextImagePage(silent = false): Promise<boolean> {
   const token = prefetcher.getToken();
   const promise = (async () => {
     try {
-      const newImages = await prefetcher.loadPage(imagePage.value);
-      if (newImages === null || token !== prefetcher.getToken()) return false;
-
-      if (newImages.length > 0) {
-        if (imagePage.value === 0 && imageState.value === 'loading') imageState.value = 'success';
-        imageResult.value = [...imageResult.value, ...newImages];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const rawImages = await prefetcher.loadPage(imagePage.value);
+        if (rawImages === null || token !== prefetcher.getToken()) return false;
+        if (rawImages.length === 0) {
+          imageHasFinished.value = true;
+          if (imageState.value === 'loading') imageState.value = imageResult.value.length > 0 ? 'success' : 'empty';
+          return false;
+        }
         imagePage.value++;
-        imageLoadMoreFailed.value = false;
-        prefetcher.prefetch(imagePage.value);
-        schedulePreloadFill(() => listView.value?.$el, () => {
-          if (imageState.value === 'success' && !imageHasFinished.value && !activeLoad)
-            appendNextImagePage(true).catch(() => {});
-        });
-        return true;
-      } else {
-        imageHasFinished.value = true;
-        if (imagePage.value === 0 && imageState.value === 'loading') imageState.value = 'empty';
-        return false;
+        const visible = rawImages.filter((item: ImageItem) =>
+          matchesTagFilter(item.tags, filter.include, filter.exclude)
+        );
+        if (visible.length > 0) {
+          imageResult.value = [...imageResult.value, ...visible];
+          imageLoadMoreFailed.value = false;
+          if (imageState.value === 'loading') imageState.value = 'success';
+          prefetcher.prefetch(imagePage.value);
+          schedulePreloadFill(() => listView.value?.$el, () => {
+            if (imageState.value === 'success' && !imageHasFinished.value && !activeLoad)
+              appendNextImagePage(true).catch(() => {});
+          });
+          return true;
+        }
       }
+      imageLoadMoreFailed.value = false;
+      if (imageState.value === 'loading') imageState.value = 'success';
+      prefetcher.prefetch(imagePage.value);
+      return true;
     } catch (error) {
       if (token !== prefetcher.getToken()) return false;
       console.error('加载插画搜索结果失败:', error);
       if (!silent) {
-        showShortToast(t('search.loadingImageFailed'));
+        const isInvalidTag = props.searchType === 'tag' && filter.include.length > 0 && isTagInvalidError(error);
+        showShortToast(isInvalidTag ? t('filter.tagInvalid') : t('search.loadingImageFailed'));
         if (imagePage.value === 0 && imageState.value === 'loading')
           imageState.value = 'failed';
         else
@@ -141,13 +163,23 @@ const loadMoreImageData = async ({ done }: any = { done: () => { } }) => {
   }
 };
 
-// 执行搜索（当 keyword 变化时）
+// 执行搜索（当 keyword 变化时；纯标签筛选时 keyword 为空，也允许开始）
 const startSearch = () => {
-  if (props.keyword && imageState.value === 'loading') {
+  if (imageState.value !== 'loading') return;
+  if (props.keyword || filter.include.length > 0) {
     console.log('插画组件开始搜索:', props.keyword);
     resetResult();
     loadMoreImageData();
+  } else {
+    imageHasFinished.value = true;
+    imageState.value = 'empty';
   }
+};
+
+// 筛选条件变化后由父组件调用
+const reload = () => {
+  resetResult();
+  loadMoreImageData();
 };
 
 // 监听 keyword 变化，重新搜索
@@ -169,7 +201,9 @@ watch(() => props.searchType, () => {
 });
 
 defineExpose({
-  startSearch
+  startSearch,
+  reload,
+  reset: resetResult
 });
 
 // 点击错误图片刷新数据

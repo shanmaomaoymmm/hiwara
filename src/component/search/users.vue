@@ -136,6 +136,11 @@ const loadMoreUserData = async ({ done }: any = { done: () => { } }) => {
 
 // 执行搜索（当 keyword 变化时）
 const startSearch = () => {
+  // 纯标签筛选没有关键词，用户搜索不适用
+  if (!props.keyword) {
+    if (userState.value === 'loading') userState.value = 'empty';
+    return;
+  }
   if (props.keyword && userState.value === 'loading') {
     console.log('用户组件开始搜索:', props.keyword);
     resetResult();
