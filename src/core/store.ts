@@ -1,5 +1,10 @@
 import { defineStore } from 'pinia';
 import { getSetupData, updateSetupData, checkUserIsLogin, getUserToken, getUserInfo, logout as dbLogout } from './database';
+import {
+  DEFAULT_IMAGE_CONCURRENCY_MIN,
+  DEFAULT_IMAGE_CONCURRENCY_MAX,
+  setImageConcurrencyBounds,
+} from './api/imageScheduler';
 
 /**
  * 解码 JWT token 的 payload 部分
@@ -162,6 +167,9 @@ interface SetupState {
   aria2Download: string;
   aria2Switch: boolean;
   maxConcurrentDownloads: number;
+  imageConcurrencyMin: number;
+  imageConcurrencyMax: number;
+  preloadScreens: number;
 }
 
 // 设置相关的 store
@@ -179,6 +187,9 @@ export const setupStore = defineStore('setup', {
     aria2Download: '~/Downloads/Iwara',
     aria2Switch: false,
     maxConcurrentDownloads: 2,
+    imageConcurrencyMin: DEFAULT_IMAGE_CONCURRENCY_MIN,
+    imageConcurrencyMax: DEFAULT_IMAGE_CONCURRENCY_MAX,
+    preloadScreens: 2,
   }),
   actions: {
     // 从数据库加载设置
@@ -198,6 +209,13 @@ export const setupStore = defineStore('setup', {
         this.aria2Download = dbData.aria2_download ?? this.aria2Download;
         this.aria2Switch = Boolean(dbData.aria2_switch) ?? this.aria2Switch;
         this.maxConcurrentDownloads = dbData.max_concurrent_downloads ?? this.maxConcurrentDownloads;
+        const minVal = Number(dbData.image_concurrency_min ?? DEFAULT_IMAGE_CONCURRENCY_MIN);
+        const maxVal = Number(dbData.image_concurrency_max ?? DEFAULT_IMAGE_CONCURRENCY_MAX);
+        const preloadVal = Number(dbData.preload_screens ?? 2);
+        this.imageConcurrencyMin = Number.isFinite(minVal) ? Math.min(24, Math.max(1, Math.round(minVal))) : DEFAULT_IMAGE_CONCURRENCY_MIN;
+        this.imageConcurrencyMax = Number.isFinite(maxVal) ? Math.min(24, Math.max(this.imageConcurrencyMin, Math.round(maxVal))) : DEFAULT_IMAGE_CONCURRENCY_MAX;
+        this.preloadScreens = Number.isFinite(preloadVal) ? Math.min(5, Math.max(0, Math.round(preloadVal))) : 2;
+        setImageConcurrencyBounds(this.imageConcurrencyMin, this.imageConcurrencyMax);
       } catch (error) {
         console.error('Failed to load setup from database:', error);
       }
@@ -205,16 +223,21 @@ export const setupStore = defineStore('setup', {
     // 更新整个设置对象并同步到数据库
     async updateSetup(setupData: Partial<SetupState>) {
       Object.assign(this.$state, setupData);
+      if ('imageConcurrencyMin' in setupData || 'imageConcurrencyMax' in setupData)
+        setImageConcurrencyBounds(this.imageConcurrencyMin, this.imageConcurrencyMax);
       await this.saveToDatabase();
     },
     // 更新单个设置项并同步到数据库
     async updateSetting<K extends keyof SetupState>(key: K, value: SetupState[K]): Promise<void> {
       this.$state[key] = value;
+      if (key === 'imageConcurrencyMin' || key === 'imageConcurrencyMax')
+        setImageConcurrencyBounds(this.imageConcurrencyMin, this.imageConcurrencyMax);
       await this.saveToDatabase();
     },
     // 重置为默认值并同步到数据库
     async resetToDefault() {
       this.$reset();
+      setImageConcurrencyBounds(this.imageConcurrencyMin, this.imageConcurrencyMax);
       await this.saveToDatabase();
     },
     // 将当前状态保存到数据库
@@ -232,7 +255,10 @@ export const setupStore = defineStore('setup', {
           aria2_token: this.aria2Token,
           aria2_download: this.aria2Download,
           aria2_switch: this.aria2Switch ? 1 : 0,
-          max_concurrent_downloads: this.maxConcurrentDownloads
+          max_concurrent_downloads: this.maxConcurrentDownloads,
+          image_concurrency_min: this.imageConcurrencyMin,
+          image_concurrency_max: this.imageConcurrencyMax,
+          preload_screens: this.preloadScreens
         };
 
         await updateSetupData(dbFormatData);

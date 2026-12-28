@@ -19,6 +19,7 @@ import webviewFrame from '../views/webview.vue';
 import setup_definition from '../views/setup/definition.vue';
 import setup_searchMode from '../views/setup/searchMode.vue';
 import setup_download from '../views/setup/download.vue';
+import setup_imageLoad from '../views/setup/imageLoad.vue';
 import setup_aria2 from '../views/setup/aria2.vue';
 import setup_proxy from '../views/setup/proxy.vue';
 import setup_language from '../views/setup/language.vue';
@@ -175,6 +176,12 @@ const routes: Array<RouteRecordRaw & { meta?: RouteMeta }> = [
     name: 'SetupDownload',
     component: setup_download,
     meta: { transition: 'stack', componentName: 'SetupDownload' },
+  },
+  {
+    path: '/setup/imageLoad',
+    name: 'SetupImageLoad',
+    component: setup_imageLoad,
+    meta: { transition: 'stack', componentName: 'SetupImageLoad' },
   },
   {
     path: '/setup/aria2',

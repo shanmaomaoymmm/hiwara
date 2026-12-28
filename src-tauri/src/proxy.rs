@@ -61,16 +61,25 @@ pub struct ProxyTestResult {
 }
 
 static SETTINGS: Lazy<RwLock<ProxySettings>> = Lazy::new(|| RwLock::new(ProxySettings::default()));
+static SHARED_HTTP_CLIENT: Lazy<RwLock<Option<reqwest::Client>>> = Lazy::new(|| RwLock::new(None));
 
 /// 当前生效的代理配置（未加载时为默认值：系统代理）。
 pub fn current() -> ProxySettings {
     SETTINGS.read().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// 清空共享 HTTP 客户端缓存，使下次请求按最新代理配置重建连接池。
+pub fn invalidate_shared_client() {
+    if let Ok(mut guard) = SHARED_HTTP_CLIENT.write() {
+        *guard = None;
+    }
+}
+
 fn store(settings: ProxySettings) {
     if let Ok(mut guard) = SETTINGS.write() {
         *guard = settings;
     }
+    invalidate_shared_client();
 }
 
 fn desktop_config_file(identifier: &str) -> Option<PathBuf> {
@@ -187,6 +196,26 @@ fn apply_proxy(builder: reqwest::ClientBuilder, settings: &ProxySettings) -> req
 /// 按当前代理配置创建 reqwest 客户端构造器。
 pub fn client_builder() -> reqwest::ClientBuilder {
     apply_proxy(reqwest::Client::builder(), &current())
+}
+
+/// 获取复用的共享 HTTP 客户端（复用 TCP/TLS/HTTP2 连接池；代理配置变更时自动重建）。
+pub fn shared_http_client() -> Result<reqwest::Client, String> {
+    if let Ok(guard) = SHARED_HTTP_CLIENT.read() {
+        if let Some(client) = guard.as_ref() {
+            return Ok(client.clone());
+        }
+    }
+
+    let client = client_builder()
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+    if let Ok(mut guard) = SHARED_HTTP_CLIENT.write() {
+        *guard = Some(client.clone());
+    }
+    Ok(client)
 }
 
 fn client_builder_with(settings: &ProxySettings) -> reqwest::ClientBuilder {

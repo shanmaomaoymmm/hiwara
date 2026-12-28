@@ -43,7 +43,7 @@ export async function getFavoritesImageList(page: number, isAI: boolean): Promis
 }
 
 // 获取插画列表
-export async function getImageList(page: number, sort: string, isAI: boolean, date?: string, user?: string): Promise<any> {
+export async function getImageList(page: number, sort: string, isAI: boolean, date?: string, user?: string, tags?: string[]): Promise<any> {
   const path = `${API_URL}/images`;
   const headers = {
     Authorization: `Bearer ${await getAccessToken()}`,
@@ -54,7 +54,8 @@ export async function getImageList(page: number, sort: string, isAI: boolean, da
     limit: 48,
     sort: sort,
     ...(date && { date }),
-    ...(user && { user })
+    ...(user && { user }),
+    ...(tags && tags.length > 0 && { tags: tags.join(',') })
   };
   try {
     const response = await getSendRequestIwara(path, isAI, headers, query);
@@ -206,14 +207,14 @@ export async function postImageComment(pid: string, body: string, isAI: boolean,
 }
 
 // 标签搜索插画（参考视频标签搜索: https://api.iwara.tv/videos?rating=all&tags=furry&sort=date）
-export async function searchImageByTag(tag: string, page: number, isAI: boolean): Promise<any> {
+export async function searchImageByTag(tags: string[], page: number, isAI: boolean): Promise<any> {
   const path = `${API_URL}/images`;
   const headers = {
     Authorization: `Bearer ${await getAccessToken()}`,
   };
   const query = {
     rating: 'all',
-    tags: tag,
+    tags: tags.join(','),
     sort: 'date',
     page: page,
     limit: 32,

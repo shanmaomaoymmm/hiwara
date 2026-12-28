@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import topBarView from '../component/search/topBar.vue';
 import emptyView from '../component/search/empty.vue';
 import resultView from '../component/search/result.vue';
 import { useAutoStatusBar } from '../composables/useAutoStatusBar'
 import { setupStore } from '../core/store'
+import { tagFilter } from '../core/tagFilter'
 
 defineOptions({
   name: 'Search'
@@ -18,14 +19,27 @@ const searching = ref<'empty' | 'result'>('empty');
 const searchKeyword = ref('');
 // 搜索方式：keyword = 关键词搜索（/search），tag = 标签搜索（/videos?tags=、/images?tags=）
 const searchType = ref<'keyword' | 'tag'>('keyword');
+const resultRef = ref<InstanceType<typeof resultView> | null>(null);
 
 // 自动状态栏文字颜色自适应（根据 --color-primary-90 亮度判断）
 useAutoStatusBar({ cssVar: '--color-primary-90' })
 
-// 从路由 query 初始化（播放页/插画页点击标签跳转时会带上 type=tag&keyword=xxx）
+// 从路由 query 初始化（播放页/插画页点击标签跳转时会带上 tag）
 function initFromQuery() {
+  const tag = typeof route.query.tag === 'string' ? route.query.tag : '';
   const keyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
   const type = route.query.type === 'tag' ? 'tag' : 'keyword';
+  if (tag) {
+    // 标签进入「包含标签」筛选，不占用搜索关键词
+    const wasResult = searching.value === 'result';
+    tagFilter().setInclude([tag]);
+    searchKeyword.value = '';
+    searchType.value = 'tag';
+    searching.value = 'result';
+    // 已在结果页时组件不会重建，主动重载一次
+    if (wasResult) nextTick(() => resultRef.value?.reload());
+    return;
+  }
   if (keyword) {
     searchKeyword.value = keyword;
     searchType.value = type;
@@ -98,7 +112,7 @@ onBeforeUnmount(() => {
   <div id="searchView">
     <topBarView class="topBar" :keyword="searchKeyword" @back="handleBack" @search="handleSearch" />
     <emptyView v-if="searching === 'empty'" @search="handleSearch" />
-    <resultView v-else :keyword="searchKeyword" :searchType="searchType" />
+    <resultView v-else ref="resultRef" :keyword="searchKeyword" :searchType="searchType" />
   </div>
 </template>
 <style lang="scss" scoped>

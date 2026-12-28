@@ -44,7 +44,7 @@ export async function getFavoritesVideoList(page: number, isAI: boolean): Promis
 }
 
 // 获取视频列表
-export async function getVideoList(page: number, sort: string, isAI: boolean, date?: string, user?: string): Promise<any> {
+export async function getVideoList(page: number, sort: string, isAI: boolean, date?: string, user?: string, tags?: string[]): Promise<any> {
   const path = `${API_URL}/videos`;
   const headers = {
     Authorization: `Bearer ${await getAccessToken()}`,
@@ -55,7 +55,8 @@ export async function getVideoList(page: number, sort: string, isAI: boolean, da
     limit: 48,
     sort: sort,
     ...(date && { date }),
-    ...(user && { user })
+    ...(user && { user }),
+    ...(tags && tags.length > 0 && { tags: tags.join(',') })
   };
   try {
     const response = await getSendRequestIwara(path, isAI, headers, query);
@@ -250,15 +251,15 @@ export async function search(text: string, page: number, type: 'videos' | 'image
   }
 }
 
-// 标签搜索视频（参考 API: https://api.iwara.tv/videos?rating=all&tags=furry&sort=date）
-export async function searchVideoByTag(tag: string, page: number, isAI: boolean): Promise<any> {
+// 标签搜索视频（API: https://api.iwara.tv/videos?rating=all&tags=furry,anime&sort=date）
+export async function searchVideoByTag(tags: string[], page: number, isAI: boolean): Promise<any> {
   const path = `${API_URL}/videos`;
   const headers = {
     Authorization: `Bearer ${await getAccessToken()}`,
   };
   const query = {
     rating: 'all',
-    tags: tag,
+    tags: tags.join(','),
     sort: 'date',
     page: page,
     limit: 32,

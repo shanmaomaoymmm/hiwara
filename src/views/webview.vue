@@ -94,7 +94,8 @@ const testPluginBridge = async (): Promise<boolean> => {
 
 /** 计算 topBar 下方起始 Y 坐标 */
 const getWebviewStartY = (rect: DOMRect): number => {
-  const safeAreaTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('safe-area-inset-top')) || 0
+  // safe-area-inset-top 不是 CSS 属性，读取 color.scss 里定义的解析后变量
+  const safeAreaTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-area-top')) || 0
   const topBarHeight = safeAreaTop + 60
   return rect.top + topBarHeight
 }

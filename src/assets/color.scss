@@ -135,6 +135,12 @@ $color-scrollbar-track: transparent;                // 滚动条轨道
 // Part 2: CSS 自定义属性 - 亮色主题 (默认)
 // ============================================================
 :root {
+  // 安全区像素值（异形屏/系统栏），供 JS 读取；CSS 侧仍直接用 env()
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+
   --color-primary: #{$color-primary};
   --color-primary-light: #{$color-primary-light};
   --color-primary-90: #{$color-primary-90};

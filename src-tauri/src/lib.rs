@@ -543,6 +543,22 @@ pub fn run() {
         }
     }
 
+    #[cfg(all(debug_assertions, windows))]
+    if let Ok(port) = std::env::var("HIWARA_REMOTE_DEBUG_PORT") {
+        let port = port.trim();
+        if !port.is_empty() {
+            let debug_arg = format!("--remote-debugging-port={port}");
+            eprintln!("[debug] 启用 WebView2 远程调试端口: {port}");
+            for window in context.config_mut().app.windows.iter_mut() {
+                let base = window
+                    .additional_browser_args
+                    .as_deref()
+                    .unwrap_or("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required");
+                window.additional_browser_args = Some(format!("{base} {debug_arg}"));
+            }
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())

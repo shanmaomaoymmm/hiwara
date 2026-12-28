@@ -357,11 +357,11 @@ function toZone() {
     path: `/zone/${props.username}`,
   });
 }
-// 点击标签跳转到搜索页（标签搜索）
+// 点击标签跳转到搜索页，并作为「包含标签」筛选（与关键词搜索分开）
 function searchByTag(tag: string) {
   router.push({
     path: '/search',
-    query: { type: 'tag', keyword: tag },
+    query: { tag },
   });
 }
 // 下载缓存（只负责发起下载，管理在离线缓存页）

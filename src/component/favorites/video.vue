@@ -3,6 +3,7 @@ import { ref, computed, onActivated, onDeactivated } from 'vue';
 import { ai } from '../../core/store';
 import { getFavoritesVideoList } from '../../core/api';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 import MediaItem from '../MediaItem.vue';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
@@ -35,73 +36,87 @@ const videoLoadMoreFailed = ref(false);
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const videoState = ref<ListState>('loading');
 
+// 拉取指定页视频收藏
+async function fetchFavoritesVideoPage(targetPage: number): Promise<ListItem[]> {
+  const res = await getFavoritesVideoList(targetPage, aiStore.value);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.video.id,
+    title: item.video.title,
+    img: item.video.file ? `https://i.iwara.tv/image/thumbnail/${item.video.file.id}/thumbnail-${String(item.video.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
+    author: item.video.user?.name || item.video.user?.username || 'Unknown',
+    createTime: item.video.createdAt,
+    longNum: item.video.file?.duration ?? 0,
+    isR18: item.video.rating === 'ecchi' || item.video.rating === 'r18',
+    ai: item.video.siteId === 'iwara_ai', // 是否为AI站（依据 API 返回的 siteId 判定）
+    dateText: item.createdAt.split('T')[0], // 使用 createdAt 作为收藏日期
+    timestamp: new Date(item.createdAt).getTime() // 保留完整时间戳用于显示时间
+  }));
+}
+
+const prefetcher = createPagePrefetcher<ListItem>(fetchFavoritesVideoPage);
+let activeLoad: Promise<boolean> | null = null;
+
+// 追加下一页数据（供 @scroll 提前触发与 @load 兜底共享同一在途 Promise）
+function appendNextVideoPage(silent = false): Promise<boolean> {
+  if (activeLoad) return activeLoad;
+  videoIsLoading.value = true;
+  const token = prefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newItems = await prefetcher.loadPage(videoPage.value);
+      if (newItems === null || token !== prefetcher.getToken()) return false;
+
+      if (newItems.length > 0) {
+        if (videoPage.value === 0 && videoState.value === 'loading') videoState.value = 'success';
+        videoFavorites.value = [...videoFavorites.value, ...newItems];
+        videoPage.value++;
+        prefetcher.prefetch(videoPage.value);
+        schedulePreloadFill(() => videoListView.value?.$el, () => {
+          if (videoState.value === 'success' && !videoHasFinished.value && !activeLoad)
+            appendNextVideoPage(true).catch(() => {});
+        });
+        return true;
+      } else {
+        videoHasFinished.value = true;
+        if (videoPage.value === 0 && videoState.value === 'loading') videoState.value = 'empty';
+        return false;
+      }
+    } catch (error) {
+      if (token !== prefetcher.getToken()) return false;
+      console.error('加载视频收藏失败:', error);
+      if (!silent) {
+        showShortToast('加载视频收藏失败');
+        if (videoPage.value === 0 && videoState.value === 'loading')
+          videoState.value = 'failed';
+        else
+          videoLoadMoreFailed.value = true;
+      }
+      throw error;
+    } finally {
+      if (activeLoad === promise) activeLoad = null;
+      if (token === prefetcher.getToken()) videoIsLoading.value = false;
+    }
+  })();
+  activeLoad = promise;
+  return promise;
+}
+
 // 加载更多视频数据
 const loadMoreVideoData = async ({ done }: any = { done: () => { } }) => {
-  if (videoIsLoading.value || videoHasFinished.value) {
+  if (videoHasFinished.value) {
+    done('empty');
     return;
   }
-
-  videoIsLoading.value = true;
-
+  const token = prefetcher.getToken();
   try {
-    const res = await getFavoritesVideoList(videoPage.value, aiStore.value);
-
-    if (!res.ok) {
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    }
-
-    if (res.data.results && res.data.results.length > 0) {
-      // 如果是第一页且之前是 loading 状态，更新为 success
-      if (videoPage.value === 0 && videoState.value === 'loading') {
-        videoState.value = 'success';
-      }
-
-      const newItems = res.data.results.map((item: any) => {
-        return {
-          id: item.video.id,
-          title: item.video.title,
-          img: item.video.file ? `https://i.iwara.tv/image/thumbnail/${item.video.file.id}/thumbnail-${String(item.video.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
-          author: item.video.user?.name || item.video.user?.username || 'Unknown',
-          time: item.video.createdAt,
-          viewNum: item.video.numViews || 0,
-          likeNum: item.video.numLikes || 0,
-          longNum: item.video.file?.duration ?? 0,
-          isR18: item.video.rating === 'ecchi' || item.video.rating === 'r18',
-          ai: item.video.siteId === 'iwara_ai', // 是否为AI站（依据 API 返回的 siteId 判定）
-          dateText: item.createdAt.split('T')[0], // 使用 createdAt 作为收藏日期
-          timestamp: new Date(item.createdAt).getTime() // 保留完整时间戳用于显示时间
-        };
-      });
-
-      // 追加数据
-      videoFavorites.value = [...videoFavorites.value, ...newItems];
-      videoPage.value++;
-
-      done('ok');
-    } else {
-      videoHasFinished.value = true;
-
-      // 如果还没开始加载（第一页）且没有数据，更新为 empty
-      if (videoPage.value === 0 && videoState.value === 'loading') {
-        videoState.value = 'empty';
-      }
-
-      done('empty');
-    }
-  } catch (error) {
-    console.error('加载视频收藏失败:', error);
-    showShortToast('加载视频收藏失败');
-
-    // 如果是第一页加载失败，更新为 failed
-    if (videoPage.value === 0 && videoState.value === 'loading') {
-      videoState.value = 'failed';
-    } else {
-      // 翻页加载失败，设置失败标记
-      videoLoadMoreFailed.value = true;
-    }
+    const hasMore = await appendNextVideoPage(false);
+    if (token !== prefetcher.getToken()) return;
+    done(hasMore ? 'ok' : 'empty');
+  } catch {
+    if (token !== prefetcher.getToken()) return;
     done('error');
-  } finally {
-    videoIsLoading.value = false;
   }
 };
 
@@ -112,6 +127,9 @@ const loadVideoDataInternal = async () => {
 
 // 刷新数据
 const refreshData = () => {
+  prefetcher.reset();
+  activeLoad = null;
+  videoIsLoading.value = false;
   // 清空视频列表数据
   videoFavorites.value = [];
   videoPage.value = 0;
@@ -159,6 +177,8 @@ function handleVideoScroll(event: Event): void {
   const target = event.target as HTMLElement;
   if (target) {
     videoScrollTop = target.scrollTop;
+    if (videoState.value === 'success' && !videoHasFinished.value && !activeLoad && isNearScrollBottom(target))
+      appendNextVideoPage(true).catch(() => {});
   }
 }
 

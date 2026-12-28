@@ -117,40 +117,45 @@ onMounted(() => {
         const listener = await onBackButtonPress(async ({ canGoBack }) => {
           const currentTime = Date.now()
 
-          // 1. 如果当前在首页
+          // 1. 优先交给已打开的筛选抽屉（及其弹窗）拦截返回键
+          const filterBackEvent = new CustomEvent('filter-drawer-back-pressed', { cancelable: true })
+          window.dispatchEvent(filterBackEvent)
+          if (filterBackEvent.defaultPrevented) return
+
+          // 2. 如果当前在首页
           if (route.path === '/') {
             // 发送自定义事件到 Home 组件处理
             window.dispatchEvent(new CustomEvent('home-back-pressed'))
             return
           }
 
-          // 2. 如果当前在播放页且处于全屏状态，通知播放器退出全屏，不放行返回键
+          // 3. 如果当前在播放页且处于全屏状态，通知播放器退出全屏，不放行返回键
           if (route.name === 'Player' && document.fullscreenElement) {
             window.dispatchEvent(new CustomEvent('player-exit-fullscreen'))
             return
           }
 
-          // 2.5 如果当前在搜索页，分发事件给 search.vue 自行处理
+          // 4. 如果当前在搜索页，分发事件给 search.vue 自行处理
           if (route.name === 'Search') {
             window.dispatchEvent(new CustomEvent('search-back-pressed'))
             return
           }
 
-          // 2.6 如果当前在插画页且打开了抽屉（全屏/评论）：通知插画页关闭抽屉，不放行返回键
+          // 5. 如果当前在插画页且打开了抽屉（全屏/评论）：通知插画页关闭抽屉，不放行返回键
           // （与播放页全屏处理一致：仅特殊状态交由页面处理，普通返回统一走 router.back()，避免重复返回）
           if (route.name === 'Image' && imageBack.drawerOpen) {
             window.dispatchEvent(new CustomEvent('image-back-pressed'))
             return
           }
 
-          // 3. 不在首页且非全屏：希望"回退到上一页"
+          // 6. 不在首页且非全屏：希望"回退到上一页"
           // 优先用 Tauri 提供的 canGoBack 信息
           if (canGoBack) {
             router.back()
             return
           }
 
-          // 3. 极端情况：不在首页，且 WebHistory 已经回退到底
+          // 7. 极端情况：不在首页，且 WebHistory 已经回退到底
           // 再按返回，就直接退出应用（双击退出逻辑）
           if (
             lastBackPressedTime &&

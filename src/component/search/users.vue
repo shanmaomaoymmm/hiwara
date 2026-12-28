@@ -6,6 +6,7 @@ import { search } from '../../core/api/video';
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 import userListItem from '../friends/userListItem.vue';
 import type { VInfiniteScroll } from 'vuetify/components'
 
@@ -35,64 +36,114 @@ const userState = ref<ListState>('loading');
 const listView = ref<InstanceType<typeof VInfiniteScroll>>();
 let scrollTop = 0;
 
+// 拉取指定页搜索用户
+async function fetchUserPage(targetPage: number): Promise<UserItem[]> {
+  const res = await search(props.keyword, targetPage, 'users', aiStore.value);
+  console.log('用户搜索 API 返回值:', res);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => {
+    // 构造头像URL，与 following.vue 的模式一致
+    const avatarUrl = item.avatar
+      ? `https://i.iwara.tv/image/avatar/${item.avatar.id || item.avatar}/${item.avatar.name || 'thumbnail-0.jpg'}`
+      : 'no-avatar';
+
+    return {
+      uid: item.id,
+      username: item.username,
+      nickname: item.name,
+      avatar: avatarUrl
+    };
+  });
+}
+
+const prefetcher = createPagePrefetcher<UserItem>(fetchUserPage);
+let activeLoad: Promise<boolean> | null = null;
+
+function resetResult() {
+  prefetcher.reset();
+  activeLoad = null;
+  userIsLoading.value = false;
+  userResult.value = [];
+  userPage.value = 0;
+  userHasFinished.value = false;
+  userLoadMoreFailed.value = false;
+  userState.value = 'loading';
+}
+
+// 追加下一页数据（供 @scroll 提前触发与 @load 兜底共享同一在途 Promise）
+function appendNextUserPage(silent = false): Promise<boolean> {
+  if (activeLoad) return activeLoad;
+  userIsLoading.value = true;
+  const token = prefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newUsers = await prefetcher.loadPage(userPage.value);
+      if (newUsers === null || token !== prefetcher.getToken()) return false;
+
+      if (newUsers.length > 0) {
+        if (userPage.value === 0 && userState.value === 'loading') userState.value = 'success';
+        userResult.value = [...userResult.value, ...newUsers];
+        userPage.value++;
+        userLoadMoreFailed.value = false;
+        prefetcher.prefetch(userPage.value);
+        schedulePreloadFill(() => listView.value?.$el, () => {
+          if (userState.value === 'success' && !userHasFinished.value && !activeLoad)
+            appendNextUserPage(true).catch(() => {});
+        });
+        return true;
+      } else {
+        userHasFinished.value = true;
+        if (userPage.value === 0 && userState.value === 'loading') userState.value = 'empty';
+        return false;
+      }
+    } catch (error) {
+      if (token !== prefetcher.getToken()) return false;
+      console.error('加载用户搜索结果失败:', error);
+      if (!silent) {
+        showShortToast(t('search.loadingUserFailed'));
+        if (userPage.value === 0 && userState.value === 'loading')
+          userState.value = 'failed';
+        else
+          userLoadMoreFailed.value = true;
+      }
+      throw error;
+    } finally {
+      if (activeLoad === promise) activeLoad = null;
+      if (token === prefetcher.getToken()) userIsLoading.value = false;
+    }
+  })();
+  activeLoad = promise;
+  return promise;
+}
+
 // 加载更多用户数据
 const loadMoreUserData = async ({ done }: any = { done: () => { } }) => {
-  if (userIsLoading.value || userHasFinished.value) return;
-  userIsLoading.value = true;
-
+  if (userHasFinished.value) {
+    done('empty');
+    return;
+  }
+  const token = prefetcher.getToken();
   try {
-    const res = await search(props.keyword, userPage.value, 'users', aiStore.value);
-    console.log('用户搜索 API 返回值:', res);
-    if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-
-    if (res.data.results && res.data.results.length > 0) {
-      if (userPage.value === 0 && userState.value === 'loading') userState.value = 'success';
-
-      const newUsers = res.data.results.map((item: any) => {
-        // 构造头像URL，与 following.vue 的模式一致
-        const avatarUrl = item.avatar
-          ? `https://i.iwara.tv/image/avatar/${item.avatar.id || item.avatar}/${item.avatar.name || 'thumbnail-0.jpg'}`
-          : 'no-avatar';
-
-        return {
-          uid: item.id,
-          username: item.username,
-          nickname: item.name,
-          avatar: avatarUrl
-        };
-      });
-
-      userResult.value = [...userResult.value, ...newUsers];
-      userPage.value++;
-      userLoadMoreFailed.value = false;
-      done('ok');
-    } else {
-      userHasFinished.value = true;
-      if (userPage.value === 0 && userState.value === 'loading') userState.value = 'empty';
-      done('empty');
-    }
-  } catch (error) {
-    console.error('加载用户搜索结果失败:', error);
-    showShortToast(t('search.loadingUserFailed'));
-    if (userPage.value === 0 && userState.value === 'loading') {
-      userState.value = 'failed';
-    } else {
-      userLoadMoreFailed.value = true;
-    }
+    const hasMore = await appendNextUserPage(false);
+    if (token !== prefetcher.getToken()) return;
+    done(hasMore ? 'ok' : 'empty');
+  } catch {
+    if (token !== prefetcher.getToken()) return;
     done('error');
-  } finally {
-    userIsLoading.value = false;
   }
 };
 
 // 执行搜索（当 keyword 变化时）
 const startSearch = () => {
+  // 纯标签筛选没有关键词，用户搜索不适用
+  if (!props.keyword) {
+    if (userState.value === 'loading') userState.value = 'empty';
+    return;
+  }
   if (props.keyword && userState.value === 'loading') {
     console.log('用户组件开始搜索:', props.keyword);
-    userResult.value = [];
-    userPage.value = 0;
-    userHasFinished.value = false;
-    userLoadMoreFailed.value = false;
+    resetResult();
     loadMoreUserData();
   }
 };
@@ -101,11 +152,7 @@ const startSearch = () => {
 watch(() => props.keyword, (newKeyword) => {
   if (newKeyword && userState.value !== 'loading') {
     console.log('用户组件关键词变化，重新搜索:', newKeyword);
-    userResult.value = [];
-    userPage.value = 0;
-    userHasFinished.value = false;
-    userLoadMoreFailed.value = false;
-    userState.value = 'loading';
+    resetResult();
     loadMoreUserData();
   }
 });
@@ -116,17 +163,16 @@ defineExpose({
 
 // 点击错误图片刷新数据
 const handleErrorClick = () => {
-  userResult.value = [];
-  userPage.value = 0;
-  userHasFinished.value = false;
-  userLoadMoreFailed.value = false;
-  userState.value = 'loading';
+  resetResult();
   loadMoreUserData();
 };
 
 // 滚动监听
 function handleScroll(e: Event): void {
-  scrollTop = (e.target as HTMLElement).scrollTop;
+  const target = e.target as HTMLElement;
+  scrollTop = target.scrollTop;
+  if (userState.value === 'success' && !userHasFinished.value && !activeLoad && isNearScrollBottom(target))
+    appendNextUserPage(true).catch(() => {});
 }
 // 回到此页面时恢复滚动位置
 onActivated(() => {
