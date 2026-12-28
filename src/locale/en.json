@@ -34,6 +34,8 @@
     "defaultDefinition": "Default Quality",
     "defaultSearchMode": "Default Search Mode",
     "downloadSettings": "Download Settings",
+    "imageLoadSettings": "Loading Settings",
+    "preloadScreensShort": "{n}x",
     "aria2Settings": "Aria2 Settings",
     "proxySettings": "Proxy",
     "language": "Language",
@@ -126,6 +128,15 @@
       "selectVideoPath": "Select Video Save Path",
       "selectImagePath": "Select Image Save Path",
       "maxConcurrent": "Max Concurrent Downloads"
+    },
+    "imageLoadPage": {
+      "title": "Loading Settings",
+      "preloadScreens": "List Preload Screens",
+      "minConcurrency": "Min Cover Concurrency",
+      "maxConcurrency": "Max Cover Concurrency",
+      "preloadHint": "Dynamically preloads enough list items to fill the configured number of screens below the viewport (default 2 screens; 0 disables early preloading). Cover images still load only when approaching the viewport.",
+      "hint": "Cover thumbnail loading adapts automatically between the min and max bounds: it ramps up when requests succeed quickly, and backs off to the minimum with a cooldown when rate-limited. All changes take effect immediately.",
+      "resetDefault": "Reset Default"
     },
     "languagePage": {
       "title": "Language",

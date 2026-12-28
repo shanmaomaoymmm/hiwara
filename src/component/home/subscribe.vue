@@ -15,6 +15,7 @@ import {
 import loadingHuawu from '../loadingHuawu.vue';
 import errorHuawu from '../errorHuawu.vue';
 import { showShortToast } from '../../core/toast';
+import { createPagePrefetcher, isNearScrollBottom, schedulePreloadFill } from '../../composables/usePagePrefetcher';
 import type { VInfiniteScroll } from 'vuetify/components'
 
 const aiStore = ai();
@@ -57,6 +58,12 @@ const imageLoadMoreFailed = ref(false); // 插画加载失败
 type ListState = 'failed' | 'empty' | 'loading' | 'success';
 const videoState = ref<ListState>('loading');
 const imageState = ref<ListState>('loading');
+
+// 订阅视频/插画单页后台预取器与在途追加 Promise（须在 immediate watch 之前初始化）
+const videoPrefetcher = createPagePrefetcher<ListItem>((targetPage) => fetchSubscribeVideoPage(targetPage));
+const imagePrefetcher = createPagePrefetcher<ListItem>((targetPage) => fetchSubscribeImagePage(targetPage));
+let videoActiveLoad: Promise<ListItem[] | null> | null = null;
+let imageActiveLoad: Promise<ListItem[] | null> | null = null;
 
 let showBeen = false;
 const homeTab = inject('isTab') as { value: 'video' | 'image' | 'subscribe' | 'forum' | 'my' };
@@ -104,39 +111,66 @@ onActivated(() => {
 });
 
 function handleVideoScroll(e: Event): void {
-  videoScrollTop = (e.target as HTMLElement).scrollTop;
-  // console.log(videoScrollTop);
+  const target = e.target as HTMLElement;
+  videoScrollTop = target.scrollTop;
+  if (isNearScrollBottom(target)) preloadNextVideoPage();
 }
 function handleImageScroll(e: Event): void {
-  imageScrollTop = (e.target as HTMLElement).scrollTop;
-  // console.log(imageScrollTop);
+  const target = e.target as HTMLElement;
+  imageScrollTop = target.scrollTop;
+  if (isNearScrollBottom(target)) preloadNextImagePage();
 }
+
+function preloadNextVideoPage() {
+  if (videoState.value !== 'success' || videoListMore.value || videoActiveLoad) return;
+  const token = videoPrefetcher.getToken();
+  getSubscribeVideoList(true).then((res) => {
+    if (res === null || token !== videoPrefetcher.getToken()) return;
+    if (res.length === 0) videoListMore.value = true;
+  }).catch(() => {});
+}
+function preloadNextImagePage() {
+  if (imageState.value !== 'success' || imageListMore.value || imageActiveLoad) return;
+  const token = imagePrefetcher.getToken();
+  getSubscribeImageList(true).then((res) => {
+    if (res === null || token !== imagePrefetcher.getToken()) return;
+    if (res.length === 0) imageListMore.value = true;
+  }).catch(() => {});
+}
+
 // 初始获取订阅列表数据
 function initGetSubscribeData() {
   if (tab.value === 'video' && videoState.value === 'loading') {
+    const token = videoPrefetcher.getToken();
     getSubscribeVideoList().then((res) => {
+      if (res === null || token !== videoPrefetcher.getToken()) return;
       if (res.length > 0)
         videoState.value = 'success';
       else
         videoState.value = 'empty';
     }).catch(() => {
-      videoState.value = 'failed';
+      if (token === videoPrefetcher.getToken()) videoState.value = 'failed';
     });
   }
   if (tab.value === 'image' && imageState.value === 'loading') {
+    const token = imagePrefetcher.getToken();
     getSubscribeImageList().then((res) => {
+      if (res === null || token !== imagePrefetcher.getToken()) return;
       if (res.length > 0)
         imageState.value = 'success';
       else
         imageState.value = 'empty';
     }).catch(() => {
-      imageState.value = 'failed';
+      if (token === imagePrefetcher.getToken()) imageState.value = 'failed';
     });
   }
 }
+
 // 刷新数据
 function refreshData() {
   if (tab.value === 'video') {
+    videoPrefetcher.reset();
+    videoActiveLoad = null;
     // 清空视频列表数据
     videoList.value = [];
     videoListPage = 0;
@@ -144,16 +178,20 @@ function refreshData() {
     videoLoadMoreFailed.value = false;
     videoState.value = 'loading';
     // 获取视频列表数据
+    const token = videoPrefetcher.getToken();
     getSubscribeVideoList().then((res) => {
+      if (res === null || token !== videoPrefetcher.getToken()) return;
       if (res.length > 0)
         videoState.value = 'success';
       else
         videoState.value = 'empty';
     }).catch(() => {
-      videoState.value = 'failed';
+      if (token === videoPrefetcher.getToken()) videoState.value = 'failed';
     });
   }
   if (tab.value === 'image') {
+    imagePrefetcher.reset();
+    imageActiveLoad = null;
     // 清空图片列表数据
     imageList.value = [];
     imageListPage = 0;
@@ -161,13 +199,15 @@ function refreshData() {
     imageLoadMoreFailed.value = false;
     imageState.value = 'loading';
     // 获取图片列表数据
+    const token = imagePrefetcher.getToken();
     getSubscribeImageList().then((res) => {
+      if (res === null || token !== imagePrefetcher.getToken()) return;
       if (res.length > 0)
         imageState.value = 'success';
       else
         imageState.value = 'empty';
     }).catch(() => {
-      imageState.value = 'failed';
+      if (token === imagePrefetcher.getToken()) imageState.value = 'failed';
     });
   }
 }
@@ -180,101 +220,121 @@ function handleImageErrorClick() {
 }
 // 下滑列表到底追加数据
 async function videoListHandleScrollToEnd({ done }: any) {
+  const token = videoPrefetcher.getToken();
   getSubscribeVideoList().then((res) => {
+    if (res === null || token !== videoPrefetcher.getToken()) return;
     if (res.length > 0) done('ok');
     else {
       videoListMore.value = true;
       done('empty');
     }
   }).catch(() => {
+    if (token !== videoPrefetcher.getToken()) return;
     videoLoadMoreFailed.value = true;
     done('error');
   });
 }
 async function imageListHandleScrollToEnd({ done }: any) {
+  const token = imagePrefetcher.getToken();
   getSubscribeImageList().then((res) => {
+    if (res === null || token !== imagePrefetcher.getToken()) return;
     if (res.length > 0) done('ok');
     else {
       imageListMore.value = true;
       done('empty');
     }
   }).catch(() => {
+    if (token !== imagePrefetcher.getToken()) return;
     imageLoadMoreFailed.value = true;
     done('error');
   });
 }
 
+// 拉取指定页订阅视频
+async function fetchSubscribeVideoPage(targetPage: number): Promise<ListItem[]> {
+  const res = await api_getSubscribeVideoList(targetPage, aiStore.value);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.id,
+    title: item.title,
+    img: item.file ? `https://i.iwara.tv/image/thumbnail/${item.file.id}/thumbnail-${String(item.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
+    author: item.user?.name || item.user?.username || 'Unknown',
+    time: item.createdAt,
+    viewNum: item.numViews || 0,
+    likeNum: item.numLikes || 0,
+    longNum: item.file?.duration ?? 0,
+    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+  }));
+}
 // 获取视频列表
-async function getSubscribeVideoList(): Promise<any> {
-  try {
-    const res = await api_getSubscribeVideoList(videoListPage, aiStore.value);
-    // console.log(res);
-    if (!res.ok)
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    if (res.data.results && res.data.results.length > 0) {
-      const newVideos = res.data.results.map((item: any) => {
-        return {
-          id: item.id,
-          title: item.title,
-          img: item.file ? `https://i.iwara.tv/image/thumbnail/${item.file.id}/thumbnail-${String(item.thumbnail).padStart(2, '0')}.jpg` : 'file-loss',
-          author: item.user?.name || item.user?.username || 'Unknown',
-          time: item.createdAt,
-          viewNum: item.numViews || 0,
-          likeNum: item.numLikes || 0,
-          longNum: item.file?.duration ?? 0,
-          isR18: item.rating === 'ecchi' || item.rating === 'r18'
-        };
-      });
-      // 追加数据
-      videoList.value = [...videoList.value, ...newVideos];
-      videoListPage++;
-      // 返回数据
+function getSubscribeVideoList(silent = false): Promise<ListItem[] | null> {
+  if (videoActiveLoad) return videoActiveLoad;
+  const token = videoPrefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newVideos = await videoPrefetcher.loadPage(videoListPage);
+      if (newVideos === null || token !== videoPrefetcher.getToken()) return null;
+      if (newVideos.length > 0) {
+        videoList.value = [...videoList.value, ...newVideos];
+        videoListPage++;
+        videoPrefetcher.prefetch(videoListPage);
+        schedulePreloadFill(() => videoListView.value?.$el, preloadNextVideoPage);
+      }
       return newVideos;
-    } else {
-      // 返回空数组
-      return [];
+    } catch (error) {
+      console.error(`获取视频列表失败:`, error);
+      if (!silent) showShortToast('获取视频列表失败');
+      throw error;
+    } finally {
+      if (videoActiveLoad === promise) videoActiveLoad = null;
     }
-  } catch (error) {
-    console.error(`获取视频列表失败:`, error);
-    showShortToast('获取视频列表失败');
-    throw error;
-  }
+  })();
+  videoActiveLoad = promise;
+  return promise;
+}
+// 拉取指定页订阅插画
+async function fetchSubscribeImagePage(targetPage: number): Promise<ListItem[]> {
+  const res = await api_getSubscribeImageList(targetPage, aiStore.value);
+  if (!res.ok) throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
+  if (!res.data.results || res.data.results.length === 0) return [];
+  return res.data.results.map((item: any) => ({
+    id: item.id,
+    title: item.title,
+    img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
+    author: item.user?.name || item.user?.username || 'Unknown',
+    time: item.createdAt,
+    viewNum: item.numViews || 0,
+    likeNum: item.numLikes || 0,
+    longNum: item.numImages || 0,
+    isR18: item.rating === 'ecchi' || item.rating === 'r18'
+  }));
 }
 // 获取插画列表
-async function getSubscribeImageList(): Promise<any> {
-  try {
-    const res = await api_getSubscribeImageList(imageListPage, aiStore.value);
-    // console.log(res);
-    if (!res.ok)
-      throw new Error(`状态码：${res.status}, 错误信息：${res.statusText}`);
-    if (res.data.results && res.data.results.length > 0) {
-      const newImages = res.data.results.map((item: any) => {
-        return {
-          id: item.id,
-          title: item.title,
-          img: item.thumbnail ? `https://i.iwara.tv/image/thumbnail/${item.thumbnail.id}/${item.thumbnail.id}.jpg` : 'file-loss',
-          author: item.user?.name || item.user?.username || 'Unknown',
-          time: item.createdAt,
-          viewNum: item.numViews || 0,
-          likeNum: item.numLikes || 0,
-          longNum: item.numImages || 0,
-          isR18: item.rating === 'ecchi' || item.rating === 'r18'
-        };
-      });
-      // 追加数据
-      imageList.value = [...imageList.value, ...newImages];
-      imageListPage++;
-      // 返回数据
+function getSubscribeImageList(silent = false): Promise<ListItem[] | null> {
+  if (imageActiveLoad) return imageActiveLoad;
+  const token = imagePrefetcher.getToken();
+  const promise = (async () => {
+    try {
+      const newImages = await imagePrefetcher.loadPage(imageListPage);
+      if (newImages === null || token !== imagePrefetcher.getToken()) return null;
+      if (newImages.length > 0) {
+        imageList.value = [...imageList.value, ...newImages];
+        imageListPage++;
+        imagePrefetcher.prefetch(imageListPage);
+        schedulePreloadFill(() => imageListView.value?.$el, preloadNextImagePage);
+      }
       return newImages;
-    } else {
-      // 返回空数组
-      return [];
+    } catch (error) {
+      console.error(`获取插画列表失败:`, error);
+      if (!silent) showShortToast('获取插画列表失败');
+      throw error;
+    } finally {
+      if (imageActiveLoad === promise) imageActiveLoad = null;
     }
-  } catch (error) {
-    console.error(`获取插画列表失败:`, error);
-    showShortToast('获取插画列表失败');
-    throw error;
-  }
+  })();
+  imageActiveLoad = promise;
+  return promise;
 }
 </script>
 <template>
