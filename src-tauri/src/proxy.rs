@@ -22,18 +22,36 @@ pub const NO_PROXY_HOSTS: &str = "localhost,127.0.0.1,::1";
 
 const TEST_TARGET: &str = "https://api.iwara.tv/videos?limit=1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyMode {
-    /// 不使用代理服务器，Rust 直连目标
+    /// 不使用代理服务器，Rust 直连目标；移动端没有系统代理能力时作为默认模式
     Direct,
-    /// 跟随系统或环境变量里的代理设置，默认模式
-    #[default]
+    /// 跟随系统或环境变量里的代理设置，桌面端默认模式
     System,
     /// HTTP 代理（CONNECT 隧道）
     Http,
     /// SOCKS5 代理
     Socks5,
+}
+
+impl Default for ProxyMode {
+    fn default() -> Self {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            Self::Direct
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            // 桌面端只有在确实存在系统/环境代理时才默认跟随系统，否则默认直连，
+            // 避免在没有系统代理功能的系统上显示「系统代理」却等同直连。
+            if system_proxy_supported() {
+                Self::System
+            } else {
+                Self::Direct
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -134,7 +152,7 @@ pub enum ProxyRoute {
 
 static SETTINGS: Lazy<RwLock<ProxySettings>> = Lazy::new(|| RwLock::new(ProxySettings::default()));
 
-/// 当前生效的代理配置（未加载时为默认值：系统代理）。
+/// 当前生效的代理配置（未加载时为平台默认模式）。
 pub fn current() -> ProxySettings {
     SETTINGS.read().map(|s| s.clone()).unwrap_or_default()
 }
@@ -162,13 +180,39 @@ pub fn load_from_disk(app: &AppHandle) {
 }
 
 fn read_file(path: &Path) -> ProxySettings {
-    match std::fs::read_to_string(path) {
+    let settings = match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
             eprintln!("[proxy] 解析 {} 失败: {error}", path.display());
             ProxySettings::default()
         }),
         Err(_) => ProxySettings::default(),
+    };
+    normalize_for_platform(settings)
+}
+
+/// 平台不支持系统代理时，把历史配置里残留的 system 回落为 direct，
+/// 避免设置页显示「系统代理」而实际等同直连。
+#[allow(unused_variables)]
+fn normalize_for_platform(settings: ProxySettings) -> ProxySettings {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        if settings.mode == ProxyMode::System {
+            return ProxySettings {
+                mode: ProxyMode::Direct,
+                ..settings
+            };
+        }
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if settings.mode == ProxyMode::System && !system_proxy_supported() {
+            return ProxySettings {
+                mode: ProxyMode::Direct,
+                ..settings
+            };
+        }
+    }
+    settings
 }
 
 fn write_file(path: &Path, settings: &ProxySettings) -> Result<(), String> {
@@ -393,12 +437,16 @@ fn client_builder_with(settings: &ProxySettings) -> reqwest::ClientBuilder {
 
 #[tauri::command]
 pub fn get_proxy_settings() -> ProxySettings {
-    current()
+    normalize_for_platform(current())
 }
 
 /// 当前平台 / 环境是否存在可用的系统代理；移动端及未配置系统代理时返回 false。
 #[tauri::command]
 pub fn system_proxy_available() -> bool {
+    system_proxy_supported()
+}
+
+fn system_proxy_supported() -> bool {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         false
@@ -435,12 +483,12 @@ pub fn set_proxy_settings(
     if matches!(mode, ProxyMode::Http | ProxyMode::Socks5) && normalized.is_empty() {
         return Err("HTTP / SOCKS5 代理模式必须填写代理地址".to_string());
     }
-    let settings = ProxySettings::with_auth(
+    let settings = normalize_for_platform(ProxySettings::with_auth(
         mode,
         normalized,
         username.unwrap_or_default().trim().to_string(),
         password.unwrap_or_default(),
-    );
+    ));
     let path = app_config_file(&app).ok_or_else(|| "无法定位应用配置目录".to_string())?;
     write_file(&path, &settings)?;
     store(settings.clone());
@@ -703,6 +751,28 @@ mod tests {
         runtime()
             .block_on(async { client.get(TEST_TARGET).send().await })
             .expect("真实请求失败")
+    }
+
+    #[test]
+    fn default_and_normalize_follow_platform_capability() {
+        let supported = system_proxy_supported();
+        assert_eq!(
+            ProxyMode::default(),
+            if supported {
+                ProxyMode::System
+            } else {
+                ProxyMode::Direct
+            }
+        );
+        let legacy = ProxySettings::new(ProxyMode::System, String::new());
+        assert_eq!(
+            normalize_for_platform(legacy).mode,
+            if supported {
+                ProxyMode::System
+            } else {
+                ProxyMode::Direct
+            }
+        );
     }
 
     #[test]

@@ -24,8 +24,9 @@ const { autoPlay, definition, searchMode, aria2Switch, language } = storeToRefs(
 const showLogoutDialog = ref(false)
 
 // 代理模式由 Rust 侧持有，每次回到设置页重新读取，避免 keep-alive 缓存旧值
+// 没有系统代理能力的平台统一显示「无代理」，不默认系统代理
 type ProxyMode = 'direct' | 'system' | 'http' | 'socks5'
-const proxyMode = ref<ProxyMode>('system')
+const proxyMode = ref<ProxyMode>('direct')
 const proxyModeLabel = computed(() => {
   const keys: Record<ProxyMode, string> = {
     system: 'setup.proxyPage.modeSystem',
@@ -33,12 +34,16 @@ const proxyModeLabel = computed(() => {
     http: 'setup.proxyPage.modeHttp',
     socks5: 'setup.proxyPage.modeSocks5'
   }
-  return t(keys[proxyMode.value] || keys.system)
+  return t(keys[proxyMode.value] || keys.direct)
 })
 async function refreshProxyState() {
   try {
-    const settings = await invoke<{ mode: ProxyMode; url: string }>('get_proxy_settings')
-    proxyMode.value = settings.mode
+    const [settings, systemAvailable] = await Promise.all([
+      invoke<{ mode: ProxyMode; url: string }>('get_proxy_settings'),
+      invoke<boolean>('system_proxy_available').catch(() => false)
+    ])
+    proxyMode.value =
+      settings.mode === 'system' && !systemAvailable ? 'direct' : settings.mode
   } catch (error) {
     console.error('读取代理设置失败:', error)
   }
