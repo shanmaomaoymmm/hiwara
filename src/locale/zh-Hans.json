@@ -122,7 +122,10 @@
       "modeSystemTipV2": "所有请求均由 Rust 按系统或环境变量中的代理设置转发。",
       "savedImmediateV2": "已保存，所有请求立即生效，无需重启。",
       "gatewayHint": "WebView 的所有请求（含媒体）均经 Rust 本地网关转发，代理设置保存后立即生效。",
-      "mobileGatewayHint": "媒体与应用请求由 Rust 转发；内嵌第三方网页将在系统浏览器中打开。"
+      "mobileGatewayHint": "媒体与应用请求由 Rust 转发；内嵌第三方网页将在系统浏览器中打开。",
+      "username": "代理账号",
+      "password": "代理密码",
+      "optional": "选填"
     },
     "definitionPage": {
       "title": "默认清晰度"

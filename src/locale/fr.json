@@ -122,7 +122,10 @@
       "modeSystemTipV2": "Toutes les requêtes sont transmises par Rust selon les paramètres de proxy du système ou des variables d'environnement.",
       "savedImmediateV2": "Enregistré. Toutes les requêtes prennent effet immédiatement, sans redémarrage.",
       "gatewayHint": "Tout le trafic WebView (y compris les médias) passe par la passerelle Rust locale ; les modifications du proxy s'appliquent instantanément.",
-      "mobileGatewayHint": "Les requêtes média et applicatives sont transmises par Rust ; les pages tierces intégrées s'ouvrent dans le navigateur système."
+      "mobileGatewayHint": "Les requêtes média et applicatives sont transmises par Rust ; les pages tierces intégrées s'ouvrent dans le navigateur système.",
+      "username": "Identifiant du proxy",
+      "password": "Mot de passe du proxy",
+      "optional": "Facultatif"
     },
     "definitionPage": {
       "title": "Qualité par défaut"

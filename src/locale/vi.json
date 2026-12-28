@@ -122,7 +122,10 @@
       "modeSystemTipV2": "Mọi yêu cầu được Rust chuyển tiếp theo cài đặt proxy của hệ thống hoặc biến môi trường.",
       "savedImmediateV2": "Đã lưu. Mọi yêu cầu có hiệu lực ngay, không cần khởi động lại.",
       "gatewayHint": "Toàn bộ lưu lượng WebView (kể cả media) đi qua cổng Rust cục bộ; thay đổi proxy áp dụng ngay lập tức.",
-      "mobileGatewayHint": "Yêu cầu media và ứng dụng được Rust chuyển tiếp; trang bên ngoài nhúng mở trong trình duyệt hệ thống."
+      "mobileGatewayHint": "Yêu cầu media và ứng dụng được Rust chuyển tiếp; trang bên ngoài nhúng mở trong trình duyệt hệ thống.",
+      "username": "Tên người dùng proxy",
+      "password": "Mật khẩu proxy",
+      "optional": "Tùy chọn"
     },
     "definitionPage": {
       "title": "Chất lượng mặc định"

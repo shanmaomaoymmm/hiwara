@@ -586,6 +586,7 @@ pub fn run() {
             proxy::get_proxy_settings,
             proxy::set_proxy_settings,
             proxy::test_proxy,
+            proxy::system_proxy_available,
             get_gateway_url,
             wrap_media_url,
             create_embedded_webview

@@ -122,7 +122,10 @@
       "modeSystemTipV2": "모든 요청은 시스템 또는 환경 변수의 프록시 설정에 따라 Rust가 전달합니다.",
       "savedImmediateV2": "저장되었습니다. 모든 요청에 즉시 적용되며 재시작이 필요하지 않습니다.",
       "gatewayHint": "WebView의 모든 트래픽(미디어 포함)은 로컬 Rust 게이트웨이를 거치며 프록시 변경이 즉시 적용됩니다.",
-      "mobileGatewayHint": "미디어 및 앱 요청은 Rust가 전달하며, 내장된 외부 페이지는 시스템 브라우저에서 열립니다."
+      "mobileGatewayHint": "미디어 및 앱 요청은 Rust가 전달하며, 내장된 외부 페이지는 시스템 브라우저에서 열립니다.",
+      "username": "프록시 사용자 이름",
+      "password": "프록시 비밀번호",
+      "optional": "선택 사항"
     },
     "definitionPage": {
       "title": "기본 화질"

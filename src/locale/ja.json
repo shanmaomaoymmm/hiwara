@@ -122,7 +122,10 @@
       "modeSystemTipV2": "すべてのリクエストは、システムまたは環境変数のプロキシ設定に従って Rust が転送します。",
       "savedImmediateV2": "保存しました。すべてのリクエストに即時反映され、再起動は不要です。",
       "gatewayHint": "WebView のすべての通信（メディアを含む）はローカル Rust ゲートウェイを経由し、プロキシ変更は即時反映されます。",
-      "mobileGatewayHint": "メディアとアプリのリクエストは Rust が転送します。埋め込み外部ページはシステムブラウザーで開きます。"
+      "mobileGatewayHint": "メディアとアプリのリクエストは Rust が転送します。埋め込み外部ページはシステムブラウザーで開きます。",
+      "username": "プロキシのユーザー名",
+      "password": "プロキシのパスワード",
+      "optional": "任意"
     },
     "definitionPage": {
       "title": "デフォルト画質"

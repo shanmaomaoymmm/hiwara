@@ -122,7 +122,10 @@
       "modeSystemTipV2": "所有請求均由 Rust 依系統或環境變數中的代理設定轉發。",
       "savedImmediateV2": "已儲存，所有請求立即生效，無須重新啟動。",
       "gatewayHint": "WebView 的所有請求（含媒體）均經 Rust 本機閘道轉發，代理設定儲存後立即生效。",
-      "mobileGatewayHint": "媒體與應用程式請求由 Rust 轉發；內嵌第三方網頁將在系統瀏覽器中開啟。"
+      "mobileGatewayHint": "媒體與應用程式請求由 Rust 轉發；內嵌第三方網頁將在系統瀏覽器中開啟。",
+      "username": "代理帳號",
+      "password": "代理密碼",
+      "optional": "選填"
     },
     "definitionPage": {
       "title": "預設畫質"

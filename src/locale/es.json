@@ -122,7 +122,10 @@
       "modeSystemTipV2": "Todas las solicitudes se reenvían mediante Rust según la configuración del sistema o de las variables de entorno.",
       "savedImmediateV2": "Guardado. Todos los cambios surten efecto de inmediato; no hace falta reiniciar.",
       "gatewayHint": "Todo el tráfico de WebView (incluidos los archivos multimedia) pasa por la puerta local de Rust; los cambios de proxy se aplican al instante.",
-      "mobileGatewayHint": "Las solicitudes multimedia y de la app se reenvían mediante Rust; las páginas externas incrustadas se abren en el navegador del sistema."
+      "mobileGatewayHint": "Las solicitudes multimedia y de la app se reenvían mediante Rust; las páginas externas incrustadas se abren en el navegador del sistema.",
+      "username": "Usuario del proxy",
+      "password": "Contraseña del proxy",
+      "optional": "Opcional"
     },
     "definitionPage": {
       "title": "Calidad predeterminada"

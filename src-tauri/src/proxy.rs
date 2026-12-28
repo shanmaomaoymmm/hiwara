@@ -42,6 +42,10 @@ pub struct ProxySettings {
     pub mode: ProxyMode,
     #[serde(default)]
     pub url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
 }
 
 /// 兼容 PR #27 写入的旧配置：mode = "manual" 时按 URL 协议拆分为 http / socks5。
@@ -53,6 +57,10 @@ impl<'de> Deserialize<'de> for ProxySettings {
             mode: String,
             #[serde(default)]
             url: String,
+            #[serde(default)]
+            username: String,
+            #[serde(default)]
+            password: String,
         }
         let raw = Raw::deserialize(deserializer)?;
         let (mode, url) = match raw.mode.as_str() {
@@ -69,13 +77,28 @@ impl<'de> Deserialize<'de> for ProxySettings {
             "socks5" => (ProxyMode::Socks5, raw.url),
             _ => (ProxyMode::System, raw.url),
         };
-        Ok(Self { mode, url })
+        Ok(Self {
+            mode,
+            url,
+            username: raw.username,
+            password: raw.password,
+        })
     }
 }
 
 impl ProxySettings {
+    #[cfg(test)]
     pub fn new(mode: ProxyMode, url: String) -> Self {
-        Self { mode, url }
+        Self::with_auth(mode, url, String::new(), String::new())
+    }
+
+    pub fn with_auth(mode: ProxyMode, url: String, username: String, password: String) -> Self {
+        Self {
+            mode,
+            url,
+            username,
+            password,
+        }
     }
 }
 
@@ -194,6 +217,18 @@ pub fn normalize(raw: &str, mode: ProxyMode) -> Option<String> {
     parse_url(raw, mode).map(|url| url.to_string())
 }
 
+/// 解析代理地址并合并独立的账号密码字段；若地址里已内嵌凭据则以地址为准。
+fn parse_proxy_url(settings: &ProxySettings) -> Option<Url> {
+    let mut url = parse_url(&settings.url, settings.mode)?;
+    if url.username().is_empty() && !settings.username.trim().is_empty() {
+        let _ = url.set_username(settings.username.trim());
+        if !settings.password.is_empty() {
+            let _ = url.set_password(Some(&settings.password));
+        }
+    }
+    Some(url)
+}
+
 fn is_loopback(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     matches!(host, "localhost" | "127.0.0.1" | "::1")
@@ -214,7 +249,7 @@ pub fn route_for(host: &str, port: u16, is_https: bool, settings: &ProxySettings
     match settings.mode {
         ProxyMode::Direct => ProxyRoute::Direct,
         ProxyMode::Http | ProxyMode::Socks5 => {
-            let Some(url) = parse_url(&settings.url, settings.mode) else {
+            let Some(url) = parse_proxy_url(settings) else {
                 return ProxyRoute::Direct;
             };
             let Some(proxy_host) = url.host_str() else {
@@ -322,7 +357,7 @@ fn apply_proxy(builder: reqwest::ClientBuilder, settings: &ProxySettings) -> req
         ProxyMode::System => builder,
         ProxyMode::Direct => builder.no_proxy(),
         ProxyMode::Http | ProxyMode::Socks5 => {
-            let Some(url) = parse_url(&settings.url, settings.mode) else {
+            let Some(url) = parse_proxy_url(settings) else {
                 eprintln!("[proxy] 代理地址无法解析，按直连处理: {}", settings.url);
                 return builder.no_proxy();
             };
@@ -361,11 +396,34 @@ pub fn get_proxy_settings() -> ProxySettings {
     current()
 }
 
+/// 当前平台 / 环境是否存在可用的系统代理；移动端及未配置系统代理时返回 false。
+#[tauri::command]
+pub fn system_proxy_available() -> bool {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        false
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let matcher = Matcher::from_system();
+        ["http://api.iwara.tv:80", "https://api.iwara.tv:443"]
+            .iter()
+            .any(|target| {
+                http::Uri::try_from(*target)
+                    .ok()
+                    .and_then(|uri| matcher.intercept(&uri))
+                    .is_some()
+            })
+    }
+}
+
 #[tauri::command]
 pub fn set_proxy_settings(
     app: AppHandle,
     mode: ProxyMode,
     url: String,
+    username: Option<String>,
+    password: Option<String>,
 ) -> Result<ProxySettings, String> {
     let normalized = if url.trim().is_empty() {
         String::new()
@@ -377,7 +435,12 @@ pub fn set_proxy_settings(
     if matches!(mode, ProxyMode::Http | ProxyMode::Socks5) && normalized.is_empty() {
         return Err("HTTP / SOCKS5 代理模式必须填写代理地址".to_string());
     }
-    let settings = ProxySettings::new(mode, normalized);
+    let settings = ProxySettings::with_auth(
+        mode,
+        normalized,
+        username.unwrap_or_default().trim().to_string(),
+        password.unwrap_or_default(),
+    );
     let path = app_config_file(&app).ok_or_else(|| "无法定位应用配置目录".to_string())?;
     write_file(&path, &settings)?;
     store(settings.clone());
@@ -387,8 +450,18 @@ pub fn set_proxy_settings(
 /// 按指定模式试探能否拿到 iwara API 的 HTTP 响应。
 /// 只要拿到响应（401/403/429 都算）就说明链路通，407 表示代理要求认证。
 #[tauri::command]
-pub async fn test_proxy(mode: ProxyMode, url: String) -> ProxyTestResult {
-    let settings = ProxySettings::new(mode, url);
+pub async fn test_proxy(
+    mode: ProxyMode,
+    url: String,
+    username: Option<String>,
+    password: Option<String>,
+) -> ProxyTestResult {
+    let settings = ProxySettings::with_auth(
+        mode,
+        url,
+        username.unwrap_or_default().trim().to_string(),
+        password.unwrap_or_default(),
+    );
     let started = Instant::now();
     let client = match client_builder_with(&settings)
         .timeout(Duration::from_secs(10))
@@ -423,7 +496,7 @@ pub async fn test_proxy(mode: ProxyMode, url: String) -> ProxyTestResult {
                     ok: false,
                     millis: started.elapsed().as_millis() as u64,
                     status: Some(status),
-                    error: Some("代理要求认证，当前设置项不支持账号密码".to_string()),
+                    error: Some("代理要求认证，请检查账号密码".to_string()),
                 }
             } else {
                 ProxyTestResult {
@@ -447,6 +520,98 @@ pub async fn test_proxy(mode: ProxyMode, url: String) -> ProxyTestResult {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn auth_fields_apply_to_http_and_socks5() {
+        let http = ProxySettings::with_auth(
+            ProxyMode::Http,
+            "http://proxy.example:8080".into(),
+            "alice".into(),
+            "s3cr3t".into(),
+        );
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &http),
+            ProxyRoute::HttpProxy {
+                host: "proxy.example".into(),
+                port: 8080,
+                auth: basic_auth_header(Some("alice"), Some("s3cr3t")),
+            }
+        );
+        let socks = ProxySettings::with_auth(
+            ProxyMode::Socks5,
+            "socks5://proxy.example:1080".into(),
+            "bob".into(),
+            "pass".into(),
+        );
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &socks),
+            ProxyRoute::Socks5Proxy {
+                host: "proxy.example".into(),
+                port: 1080,
+                username: Some("bob".into()),
+                password: Some("pass".into()),
+            }
+        );
+        // 不填账号密码即为无认证
+        let anonymous = ProxySettings::new(ProxyMode::Http, "http://proxy.example:8080".into());
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &anonymous),
+            ProxyRoute::HttpProxy {
+                host: "proxy.example".into(),
+                port: 8080,
+                auth: None,
+            }
+        );
+        // 旧配置把凭据直接写进 URL 时仍生效
+        let embedded = ProxySettings::new(
+            ProxyMode::Http,
+            "http://alice:s3cr3t@proxy.example:8080".into(),
+        );
+        assert_eq!(
+            route_for("api.iwara.tv", 443, true, &embedded),
+            ProxyRoute::HttpProxy {
+                host: "proxy.example".into(),
+                port: 8080,
+                auth: basic_auth_header(Some("alice"), Some("s3cr3t")),
+            }
+        );
+        // 兼容旧配置文件：缺少 username/password 字段时反序列化为空
+        let legacy: ProxySettings =
+            serde_json::from_str(r#"{"mode":"http","url":"http://proxy.example:8080"}"#).unwrap();
+        assert!(legacy.username.is_empty() && legacy.password.is_empty());
+    }
+
+    #[test]
+    fn http_proxy_sends_basic_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = stream.read(&mut buf) {
+                    let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                }
+            }
+        });
+        let settings = ProxySettings::with_auth(
+            ProxyMode::Http,
+            format!("http://127.0.0.1:{port}"),
+            "alice".into(),
+            "s3cr3t".into(),
+        );
+        let client = client_builder_with(&settings)
+            .timeout(Duration::from_secs(2))
+            .connect_timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let _ = runtime().block_on(async { client.get("https://api.iwara.tv/").send().await });
+        let head = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("代理未收到 CONNECT 请求");
+        let expected = basic_auth_header(Some("alice"), Some("s3cr3t")).unwrap();
+        assert!(head.contains(&expected), "缺少代理认证头: {head}");
+    }
     use std::net::TcpListener;
     use std::sync::mpsc;
 

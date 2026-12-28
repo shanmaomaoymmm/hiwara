@@ -122,7 +122,10 @@
       "modeSystemTipV2": "All requests are forwarded by Rust according to the system or environment proxy settings.",
       "savedImmediateV2": "Saved. All requests take effect immediately; no restart needed.",
       "gatewayHint": "All WebView traffic (including media) goes through the local Rust gateway; proxy changes take effect immediately.",
-      "mobileGatewayHint": "Media and app requests are forwarded by Rust; embedded third-party pages open in the system browser."
+      "mobileGatewayHint": "Media and app requests are forwarded by Rust; embedded third-party pages open in the system browser.",
+      "username": "Proxy username",
+      "password": "Proxy password",
+      "optional": "Optional"
     },
     "definitionPage": {
       "title": "Default Quality"
