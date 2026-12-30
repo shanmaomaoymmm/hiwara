@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "Hiwara HarmonyOS entry module" },
+    { "name": "EntryAbility_desc", "value": "Hiwara" },
+    { "name": "EntryAbility_label", "value": "Hiwara" },
+    { "name": "app_name", "value": "Hiwara" }
+  ]
+}
