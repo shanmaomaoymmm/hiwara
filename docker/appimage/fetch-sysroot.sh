@@ -11,7 +11,7 @@
 #         当成已满足而漏掉，导致内嵌的依赖树不完整。
 #
 # 用法: fetch-sysroot.sh <arch> <dest>
-#   arch: amd64 | arm64 | riscv64
+#   arch: amd64 | i386 | arm64 | riscv64
 #   dest: 例如 /sysroot/arm64
 # ============================================================
 set -euo pipefail
@@ -20,7 +20,7 @@ ARCH="${1:?需要架构 (amd64/arm64/riscv64)}"
 DEST="${2:?需要目标目录}"
 
 case "$ARCH" in
-    amd64|arm64|riscv64) ;;
+    amd64|i386|arm64|riscv64) ;;
     *) echo "[!] 不支持的架构: $ARCH"; exit 1 ;;
 esac
 

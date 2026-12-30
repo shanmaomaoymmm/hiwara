@@ -71,3 +71,23 @@ src-tauri/gen/android/keystore.properties
 discarded
 release
 .workbuddy/*
+
+# Cross-platform build outputs (compat / harmony / native)
+compat/target/
+harmony-native/target/
+core/target/
+harmony/.hvigor/
+harmony/entry/build/
+harmony/entry/libs/
+harmony/entry/src/main/resources/rawfile/www/
+# compat 垫片与启动器编译时自动生成，不入库
+scripts/compat/*.obj
+scripts/compat/*.exp
+scripts/compat/*.lib
+scripts/compat/*.dll
+scripts/compat/*.def
+scripts/compat/*.exe
+scripts/compat/*.xpbak
+
+# 运行时依赖下载缓存（WebView2 FixedVersionRuntime CAB 与解压目录）
+.deps-cache/

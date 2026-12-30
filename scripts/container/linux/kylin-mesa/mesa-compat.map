@@ -1,0 +1,4 @@
+GLIBC_2.17 {
+  global: mesa_memcpy; mesa_memmove; mesa_memset;
+  local: *;
+};

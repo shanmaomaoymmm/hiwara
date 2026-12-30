@@ -38,7 +38,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-ARCHS=(amd64 arm64 riscv64)
+ARCHS=(amd64 i386 arm64 riscv64)
 ALL_VARIANTS=(linux linux-full)
 SELECTED=()
 SELECTED_VARIANTS=()
@@ -72,8 +72,8 @@ while [ $# -gt 0 ]; do
             while [ $# -gt 0 ] && ! [[ "$1" =~ ^- ]]; do
                 a="$(normalize_arch "$1")"
                 case "$a" in
-                    amd64|arm64|riscv64) SELECTED+=("$a") ;;
-                    *) echo "[!] 不支持的架构: $1 (可用: amd64, arm64, riscv64)"; exit 1 ;;
+                    amd64|i386|arm64|riscv64) SELECTED+=("$a") ;;
+                    *) echo "[!] 不支持的架构: $1 (可用: amd64, i386, arm64, riscv64)"; exit 1 ;;
                 esac
                 shift
             done
@@ -123,6 +123,7 @@ done
 runtime_for() {
     case "$1" in
         amd64) echo "x86_64" ;;
+        i386)  echo "i686" ;;
         arm64) echo "aarch64" ;;
         *)     echo "" ;;
     esac
@@ -132,6 +133,7 @@ runtime_for() {
 sysroot_for() {
     case "$1" in
         amd64) echo "amd64" ;;
+        i386)  echo "i386" ;;
         arm64) echo "arm64" ;;
         *)     echo "riscv64" ;;
     esac

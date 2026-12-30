@@ -16,7 +16,8 @@ RUN rm -f /etc/apt/sources.list
 
 # 三臂 + 下载/解包工具；patchelf 用于改 rpath；
 # libglib2.0-bin 提供 glib-compile-schemas / gio-querymodules（宿主工具，处理数据文件用）
-RUN dpkg --add-architecture arm64 && \
+RUN dpkg --add-architecture i386 && \
+    dpkg --add-architecture arm64 && \
     dpkg --add-architecture riscv64 && \
     apt update && apt install -y --no-install-recommends \
       curl ca-certificates xz-utils zstd file \
@@ -28,6 +29,7 @@ RUN dpkg --add-architecture arm64 && \
 COPY docker/appimage/fetch-sysroot.sh /usr/local/bin/fetch-sysroot.sh
 
 RUN bash /usr/local/bin/fetch-sysroot.sh amd64   /sysroot/amd64   && \
+    bash /usr/local/bin/fetch-sysroot.sh i386    /sysroot/i386    && \
     bash /usr/local/bin/fetch-sysroot.sh arm64   /sysroot/arm64   && \
     bash /usr/local/bin/fetch-sysroot.sh riscv64 /sysroot/riscv64
 

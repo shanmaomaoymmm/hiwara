@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================
 # Docker 构建多架构 (deb / rpm / appimage)
-# 支持: x86_64 / ARM64 / RISC-V 64
+# 支持: x86_64 / i386 / ARM64 / RISC-V 64
 # 默认从 TUNA 镜像源本地构建基础镜像（debootstrap），无需 Docker Hub
 # 输出目录: release/
 # 输出文件: hiwara_{version}_linux_{arch}.{deb,rpm,AppImage}
@@ -32,6 +32,7 @@ set -e
 DOCKER_OUTPUT_DIR="docker/release"
 LOG_DIR="docker/logs"
 BUILD_AMD64=false
+BUILD_I386=false
 BUILD_ARM64=false
 BUILD_RISCV64=false
 BUNDLES=()
@@ -76,9 +77,10 @@ while [ $# -gt 0 ]; do
             while [ $# -gt 0 ] && ! [[ "$1" =~ ^-- ]] && ! [[ "$1" =~ ^- ]]; do
                 case "$1" in
                     amd64|x64) BUILD_AMD64=true ;;
+                    i386)    BUILD_I386=true ;;
                     arm64)   BUILD_ARM64=true ;;
                     riscv64) BUILD_RISCV64=true ;;
-                    *)       echo "[!] 不支持的架构: $1 (可用: amd64, arm64, riscv64)"; exit 1 ;;
+                    *)       echo "[!] 不支持的架构: $1 (可用: amd64, i386, arm64, riscv64)"; exit 1 ;;
                 esac
                 shift
             done
@@ -105,8 +107,9 @@ while [ $# -gt 0 ]; do
 done
 
 # 默认值（未指定架构时构建全部）
-if [ "$BUILD_AMD64" = false ] && [ "$BUILD_ARM64" = false ] && [ "$BUILD_RISCV64" = false ]; then
+if [ "$BUILD_AMD64" = false ] && [ "$BUILD_I386" = false ] && [ "$BUILD_ARM64" = false ] && [ "$BUILD_RISCV64" = false ]; then
     BUILD_AMD64=true
+    BUILD_I386=true
     BUILD_ARM64=true
     BUILD_RISCV64=true
 fi
@@ -115,7 +118,7 @@ if [ ${#BUNDLES[@]} -eq 0 ]; then
 fi
 
 BUNDLES_STR="${BUNDLES[*]}"
-echo "[i] 架构: $([ "$BUILD_AMD64" = true ] && echo 'amd64 ')$([ "$BUILD_ARM64" = true ] && echo 'ARM64 ')$([ "$BUILD_RISCV64" = true ] && echo 'RISC-V64')"
+echo "[i] 架构: $([ "$BUILD_AMD64" = true ] && echo 'amd64 ')$([ "$BUILD_I386" = true ] && echo 'i386 ')$([ "$BUILD_ARM64" = true ] && echo 'ARM64 ')$([ "$BUILD_RISCV64" = true ] && echo 'RISC-V64')"
 echo "[i] 格式: ${BUNDLES[*]}"
 echo "[i] 版本: $VERSION"
 echo "[i] 输出: $RELEASE_DIR/"
@@ -256,6 +259,16 @@ build_amd64() {
 }
 
 # ============================================================
+# 构建 i386
+# ============================================================
+build_i386() {
+    docker build $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
+        -t hiwara-builder-i386 -f docker/Dockerfile.i386 .
+    docker run --rm --user "$(id -u):$(id -g)" \
+        -v "$(pwd)/$DOCKER_OUTPUT_DIR/i386:/output" hiwara-builder-i386
+}
+
+# ============================================================
 # 构建 ARM64
 # ============================================================
 build_arm64() {
@@ -281,6 +294,9 @@ build_riscv64() {
 FAILED=0
 if [ "$BUILD_AMD64" = true ]; then
     run_build "amd64" "amd64" "amd64" build_amd64 || FAILED=1
+fi
+if [ "$BUILD_I386" = true ]; then
+    run_build "i386" "i386" "i386" build_i386 || FAILED=1
 fi
 if [ "$BUILD_ARM64" = true ]; then
     run_build "ARM64" "arm64" "arm64" build_arm64 || FAILED=1

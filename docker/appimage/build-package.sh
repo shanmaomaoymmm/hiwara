@@ -44,6 +44,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPIMAGE_ARCH=""
 case "$ARCH" in
     amd64)   APPIMAGE_ARCH="x86_64" ;;
+    i386)    APPIMAGE_ARCH="i686" ;;
     arm64)   APPIMAGE_ARCH="aarch64" ;;
     riscv64) APPIMAGE_ARCH="riscv64" ;;
     *) echo "[!] 不支持的架构: $ARCH (可用: amd64, arm64, riscv64)"; exit 1 ;;

@@ -143,17 +143,29 @@ npx tauri android run
 
 ## 📦 打包App | Packaging App
 
-### Windows & Android
+### 统一入口与宿主能力 | Unified entry & host capability
 
-Windows 打包脚本 [`package_app.ps1`](package_app.ps1) 同时支持 Windows 和 Android 打包。
-The [`package_app.ps1`](package_app.ps1) script supports both Windows and Android packaging.
+打包统一由 [`scripts/package-all.mjs`](scripts/package-all.mjs) 调度（矩阵定义见 [`scripts/lib/package-matrix.mjs`](scripts/lib/package-matrix.mjs)，环境预检见 [`scripts/lib/package-env.mjs`](scripts/lib/package-env.mjs)）：
 
-```powershell
-.\package_app.ps1
+```bash
+npm run package:check    # 仅环境预检（依赖需预先安装，脚本不自动安装）
+npm run package:dry-run  # 打印矩阵与待执行命令，不构建
+npm run package:all      # 打包全部支持组合，并生成 release/SHA256SUMS
+npm run package:linux    # 只打指定平台：win / wincompat / linux / macos / android / harmony
 ```
 
-该脚本会自动检查 Rust target 并构建 Windows 和 Android 应用。  
-It automatically checks Rust targets and builds both Windows and Android apps.
+**Windows 与 Linux 打包入口分离，能力不对称：**
+- Windows 宿主：原生入口 [`package_app_windows.ps1`](package_app_windows.ps1)（ps1）+ [`package_app_android.ps1`](package_app_android.ps1)；安装 WSL + WSL 内 Docker 与 Linux 依赖后，可经 WSL 打包 Linux / macOS。
+- Linux 宿主：原生入口 [`package_app_linux_docker.sh`](package_app_linux_docker.sh) 等（sh）；缺少 MSVC / NSIS / WiX / WebView2 CAB / Gradle，**无法打包 Windows 与 Android**（统一入口会自动跳过并说明原因）。
+
+### Windows & Android
+
+Windows 原生打包入口为 [`package_app_windows.ps1`](package_app_windows.ps1)，Android 为 [`package_app_android.ps1`](package_app_android.ps1)：
+
+```powershell
+.\package_app_windows.ps1 --arch x64 --bundle nsis msi portable portable-noenv
+.\package_app_android.ps1
+```
 
 **Windows 手动打包 | Manual Windows build：**
 
@@ -180,22 +192,7 @@ npm run tauri android build -- --apk --split-per-abi
 
 ### Linux
 
-#### 脚本打包 | Script packaging
-
-- [`package_app_linux_arm64.sh`](package_app_linux_arm64.sh) — ARM64 交叉编译（deb / rpm / appimage）
-
-```bash
-./package_app_linux_arm64.sh
-```
-
-> ARM64 交叉编译需要 ARM64 系统库。x86_64 和 ARM64 的 WebKit 库无法共存，运行前需移除冲突包。  
-> ARM64 cross-compilation requires ARM64 system libraries. x86_64 and ARM64 WebKit libraries conflict, remove conflicting packages before running:
-
-```bash
-sudo apt remove -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev
-```
-
-#### Docker 打包（推荐） | Docker packaging（recommended）
+#### Docker 打包 | Docker packaging
 
 Docker 打包脚本 [`package_app_linux_docker.sh`](package_app_linux_docker.sh) 在隔离环境中构建，无需安装本地系统依赖，支持多架构一键打包。
 The [`package_app_linux_docker.sh`](package_app_linux_docker.sh) script builds in an isolated environment without local system dependencies, supporting multi-architecture one-click packaging.
@@ -265,7 +262,7 @@ The [`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh)
 ./package_app_linux_appimage_targz.sh --variant linux-full
 
 # Windows 下通过 WSL 执行
-.\package_app_linux_appimage_targz.ps1 -Arch amd64,arm64
+wsl -d Debian -- bash -lc "cd '$(wslpath -a .)' && bash package_app_linux_appimage_targz.sh --arch amd64 arm64"
 ```
 
 输出 | Output：
@@ -287,10 +284,10 @@ The [`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh)
 
 | 平台 | 架构后缀 | 示例 |
 |------|----------|------|
-| Linux | `amd64` / `arm64` / `riscv64`（与 deb/rpm 一致） | `hiwara_0.3.8_linux-full_amd64.AppImage` |
-| Android | `armv7` / `aarch64` / `x86` / `x86_64` | `hiwara_0.3.8_android_aarch64.apk` |
-| Windows | `x86` / `x64` / `arm64` | `hiwara_0.3.8_win_x64.exe` |
-| macOS | `x86_64` / `arm64` / `universal` | `hiwara_0.3.8_mac_arm64.dmg` |
+| Linux | `i386` / `amd64` / `arm64` / `riscv64` / `loong64` | `hiwara_0.3.9_linux_amd64_portable-full.AppImage` |
+| Android | `armhf` / `arm64` / `i386` / `amd64` | `hiwara_0.3.9_android_arm64.apk` |
+| Windows / 兼容版 | `x86` / `x64` / `arm64` | `hiwara_0.3.9_win_x64_setup.exe`、`hiwara_0.3.9_wincompat_x86_setup.exe` |
+| macOS | `amd64` / `arm64` / `universal` | `hiwara_0.3.9_macos_universal_setup.dmg` |
 
 #### RISC-V AppImage（附加脚本）| RISC-V AppImage (add-on script)
 
@@ -370,52 +367,15 @@ npx tauri build --target aarch64-unknown-linux-gnu --bundles "deb,rpm,appimage"
 
 ### macOS
 
-#### 脚本打包（推荐） | Script packaging (recommended)
+#### 交叉打包（推荐） | Cross packaging (recommended)
 
-zsh 打包脚本 [`package_app_macos.sh`](package_app_macos.sh) 一键完成双架构构建、自签名和 Universal DMG。  
-The [`package_app_macos.sh`](package_app_macos.sh) script provides one-click build, signing, and Universal DMG creation.
-
-```bash
-./package_app_macos.sh
-```
-
-脚本执行流程：  
-The script will:
-
-1. 检查 Xcode 和 Rust target  
-   Check Xcode and Rust targets
-2. 构建 Intel + Apple Silicon 的 `.app`  
-   Build `.app` for both architectures
-3. Ad-hoc 自签名  
-   Ad-hoc sign with `codesign -s -`
-4. `lipo` 合并为 Universal Binary，`hdiutil` 创建 DMG  
-   Merge with `lipo` and create DMG with `hdiutil`
-
-**输出产物 | Output：**
-
-```
-src-tauri/target/universal/Hiwara-universal.dmg      # 通用 DMG
-src-tauri/target/universal/Hiwara.app                # 通用 App（x86_64 + arm64）
-```
-
-**如需正式签名（分发给其他用户）| For distribution with Developer ID signing：**
+macOS 包由 [`scripts/macos/build.sh`](scripts/macos/build.sh) 在 `hiwara-macos-builder:local` 容器内用 `cargo-zigbuild` 交叉编译，并用 `rcodesign` 合并 Universal（dmg / zip）；Windows 宿主经 WSL + Docker 执行，Linux 宿主直接经 Docker 执行。
 
 ```bash
-cp doc/macos-packaging-config.md package_app_macos.env
-# 编辑 package_app_macos.env 配置签名信息
-# Edit the config file with your Developer ID credentials
-./package_app_macos.sh
+npm run package:macos
 ```
 
-> 配置文档详见 [`doc/macos-packaging-config.md`](doc/macos-packaging-config.md)
-> 查看可用签名证书：`security find-identity -v -p basic`
-
-**注意事项 | Notes：**
-
-- 首次运行需编译 Rust 后端，约 15-30 分钟  
-  First build compiles Rust backend (~15-30 min)
-- 构建中断后可重新运行，已编译部分会缓存  
-  Re-run if interrupted, already compiled crates are cached
+产出 `hiwara_{version}_macos_{amd64|arm64|universal}_setup.dmg` 与 `_portable.zip`。
 
 #### 手动打包 | Manual packaging
 

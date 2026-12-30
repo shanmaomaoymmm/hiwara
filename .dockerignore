@@ -10,3 +10,9 @@ test/
 *.psd
 *.ai
 *.xmind
+release/
+.deps-cache/
+docker/release/
+docker/logs/
+dist/
+
