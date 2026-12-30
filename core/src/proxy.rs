@@ -7,13 +7,14 @@
 //! - 运行阶段：网关与自定义 HTTP 命令共用同一份内存态，改设置后立即生效。
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 use hyper_util::client::proxy::matcher::Matcher;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Deserializer, Serialize};
-use tauri::{AppHandle, Manager, Url};
+use url::Url;
 
 const PROXY_FILE_NAME: &str = "proxy.json";
 
@@ -163,16 +164,20 @@ fn store(settings: ProxySettings) {
     }
 }
 
-fn app_config_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|dir| dir.join(PROXY_FILE_NAME))
+/// 宿主注入的配置目录（Tauri 用 app_config_dir，compat / 鸿蒙用各自的应用数据目录）。
+static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_config_dir(dir: PathBuf) {
+    let _ = CONFIG_DIR.set(dir);
+}
+
+fn app_config_file() -> Option<PathBuf> {
+    CONFIG_DIR.get().map(|dir| dir.join(PROXY_FILE_NAME))
 }
 
 /// 应用启动后把磁盘配置载入内存，之后所有请求都按它走。
-pub fn load_from_disk(app: &AppHandle) {
-    let Some(path) = app_config_file(app) else {
+pub fn load_from_disk() {
+    let Some(path) = app_config_file() else {
         eprintln!("[proxy] 无法定位应用配置目录，代理配置未加载");
         return;
     };
@@ -427,6 +432,8 @@ fn apply_proxy(builder: reqwest::ClientBuilder, settings: &ProxySettings) -> req
 }
 
 /// 按当前代理配置创建 reqwest 客户端构造器。
+/// 域名解析完全交给操作系统 DNS（含系统 hosts）：直连时由 OS 解析，
+/// 走系统 / HTTP / SOCKS5 代理时由所选代理解析，应用不额外注入解析结果。
 pub fn client_builder() -> reqwest::ClientBuilder {
     apply_proxy(reqwest::Client::builder(), &current())
 }
@@ -435,13 +442,13 @@ fn client_builder_with(settings: &ProxySettings) -> reqwest::ClientBuilder {
     apply_proxy(reqwest::Client::builder(), settings)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub fn get_proxy_settings() -> ProxySettings {
     normalize_for_platform(current())
 }
 
 /// 当前平台 / 环境是否存在可用的系统代理；移动端及未配置系统代理时返回 false。
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub fn system_proxy_available() -> bool {
     system_proxy_supported()
 }
@@ -465,9 +472,8 @@ fn system_proxy_supported() -> bool {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub fn set_proxy_settings(
-    app: AppHandle,
     mode: ProxyMode,
     url: String,
     username: Option<String>,
@@ -489,7 +495,7 @@ pub fn set_proxy_settings(
         username.unwrap_or_default().trim().to_string(),
         password.unwrap_or_default(),
     ));
-    let path = app_config_file(&app).ok_or_else(|| "无法定位应用配置目录".to_string())?;
+    let path = app_config_file().ok_or_else(|| "无法定位应用配置目录".to_string())?;
     write_file(&path, &settings)?;
     store(settings.clone());
     Ok(settings)
@@ -497,7 +503,7 @@ pub fn set_proxy_settings(
 
 /// 按指定模式试探能否拿到 iwara API 的 HTTP 响应。
 /// 只要拿到响应（401/403/429 都算）就说明链路通，407 表示代理要求认证。
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub async fn test_proxy(
     mode: ProxyMode,
     url: String,

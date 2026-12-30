@@ -1690,14 +1690,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 name = "hiwara"
 version = "0.3.9"
 dependencies = [
- "brotli 6.0.0",
- "flate2",
- "futures-util",
- "http",
- "hyper-util",
- "once_cell",
- "reqwest 0.12.28",
- "serde",
+ "hiwara-core",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -1708,7 +1701,24 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-sql",
+]
+
+[[package]]
+name = "hiwara-core"
+version = "0.3.9"
+dependencies = [
+ "brotli 6.0.0",
+ "flate2",
+ "futures-util",
+ "http",
+ "hyper-util",
+ "once_cell",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tauri",
  "tokio",
+ "url",
 ]
 
 [[package]]

@@ -33,7 +33,7 @@ pub struct BinaryHttpResponse {
     data: Vec<u8>, // 二进制数据
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub async fn send_https_request(params: RequestParams) -> Result<HttpResponse, String> {
     let client = crate::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -157,7 +157,7 @@ fn decode_response_body(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub async fn send_https_request_binary(
     params: RequestParams,
 ) -> Result<BinaryHttpResponse, String> {
@@ -239,7 +239,7 @@ pub async fn send_https_request_binary(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub async fn get_https_request(
     url: String,
     headers: Option<HashMap<String, String>>,
@@ -253,7 +253,7 @@ pub async fn get_https_request(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub async fn post_https_request(
     url: String,
     body: Option<String>,
@@ -268,7 +268,7 @@ pub async fn post_https_request(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub async fn delete_https_request(
     url: String,
     headers: Option<HashMap<String, String>>,

@@ -14,7 +14,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use tauri::Url;
+use url::Url;
 
 use crate::proxy::{self, ProxyRoute};
 
@@ -76,6 +76,14 @@ fn percent_encode(raw: &str) -> String {
     out
 }
 
+/// 简短错误响应；统一带 CORS 头，便于 WebView 侧 fetch 读到真实状态码。
+fn respond_status(client: &mut TcpStream, status: &str) {
+    let _ = client.write_all(
+        format!("HTTP/1.1 {status}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n")
+            .as_bytes(),
+    );
+}
+
 fn handle(mut client: TcpStream) {
     let _ = client.set_nodelay(true);
     let _ = client.set_read_timeout(Some(Duration::from_secs(30)));
@@ -101,7 +109,7 @@ fn handle(mut client: TcpStream) {
             return;
         };
         if proxy::is_local_target(&host) {
-            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+            respond_status(&mut client, "403 Forbidden");
             return;
         }
         eprintln!("[gateway] CONNECT {host}:{port}");
@@ -110,7 +118,7 @@ fn handle(mut client: TcpStream) {
             Ok(stream) => stream,
             Err(error) => {
                 eprintln!("[gateway] CONNECT {host}:{port} 失败: {error}");
-                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+                respond_status(&mut client, "502 Bad Gateway");
                 return;
             }
         };
@@ -135,11 +143,11 @@ fn handle(mut client: TcpStream) {
     }
 
     let Some((host, port, origin_form)) = parse_http_target(target, &headers) else {
-        let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+        respond_status(&mut client, "400 Bad Request");
         return;
     };
     if proxy::is_local_target(&host) {
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        respond_status(&mut client, "403 Forbidden");
         return;
     }
     eprintln!("[gateway] HTTP {method} http://{host}:{port}{origin_form}");
@@ -148,7 +156,7 @@ fn handle(mut client: TcpStream) {
         Ok(stream) => stream,
         Err(error) => {
             eprintln!("[gateway] HTTP {host}:{port} 失败: {error}");
-            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+            respond_status(&mut client, "502 Bad Gateway");
             return;
         }
     };
@@ -241,15 +249,7 @@ fn build_http_head(
     // SOCKS5 与直连使用 origin-form。
     let use_absolute = matches!(route, ProxyRoute::HttpProxy { .. });
     let request_target = if use_absolute {
-        let authority = if port == 80 {
-            if host.contains(':') && !host.starts_with('[') {
-                format!("[{host}]")
-            } else {
-                host.to_string()
-            }
-        } else {
-            format_host_port(host, port)
-        };
+        let authority = format_host_port(host, port);
         format!("http://{authority}{origin_form}")
     } else {
         origin_form.to_string()
@@ -527,11 +527,11 @@ fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &
         Err(_) => return,
     };
     let Some(original) = parsed.query_pairs().find(|(k, _)| k == "url").map(|(_, v)| v.into_owned()) else {
-        let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+        respond_status(client, "400 Bad Request");
         return;
     };
     let Ok(original_url) = Url::parse(&original) else {
-        let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+        respond_status(client, "400 Bad Request");
         return;
     };
     if !matches!(original_url.scheme(), "http" | "https")
@@ -539,7 +539,7 @@ fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &
             .host_str()
             .is_none_or(proxy::is_local_target)
     {
-        let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+        respond_status(client, "400 Bad Request");
         return;
     }
     let forward_headers = relay_request_headers(headers, &original_url);
@@ -568,7 +568,7 @@ fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &
         Ok(response) => response,
         Err(error) => {
             eprintln!("[gateway] 媒体转发失败: {error}");
-            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+            respond_status(client, "502 Bad Gateway");
             return;
         }
     };
@@ -588,6 +588,8 @@ fn serve_relay(client: &mut TcpStream, target: &str, headers: &[String], rest: &
             head.push_str(&format!("{name}: {value}\r\n"));
         }
     }
+    // 媒体元素无需 CORS，但允许 WebView 侧 fetch() 做调试/预检时读取响应。
+    head.push_str("Access-Control-Allow-Origin: *\r\n");
     head.push_str("Connection: close\r\n\r\n");
     if client.write_all(head.as_bytes()).is_err() {
         return;
@@ -725,7 +727,8 @@ mod tests {
         );
         upstream.write_all(head.as_bytes()).unwrap();
         let received = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert!(received.starts_with("GET http://api.iwara.tv/videos?limit=1 HTTP/1.1"), "{received}");
+        assert!(received.starts_with("GET http://api.iwara.tv:80/videos?limit=1 HTTP/1.1"), "{received}");
+        assert!(received.contains("Host: api.iwara.tv"), "{received}");
         assert!(received.contains("Proxy-Authorization: Basic dXNlcjpwYXNz"), "{received}");
         assert!(!received.to_ascii_lowercase().contains("connection: keep-alive"), "{received}");
     }
