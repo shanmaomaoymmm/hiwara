@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { showShortToast } from '../core/toast';
+import { useAutoStatusBar } from '../composables/useAutoStatusBar';
 import {
   login as api_login,
   getMyselfInfo
@@ -13,6 +14,9 @@ import {
   updateUserInfo
 } from '../core/database'; // 导入数据库登录函数
 import { ai, isLogin, uid, uname } from '../core/store';
+
+// 登录页为浅色背景：从绿色顶栏设置页返回后需显式恢复深色状态栏文字
+useAutoStatusBar({ cssVar: '--color-bg-page' });
 
 const aiStore = ai();
 const { t } = useI18n();

@@ -16,7 +16,9 @@
     "package:linux": "node scripts/package-all.mjs --platform linux",
     "package:macos": "node scripts/package-all.mjs --platform macos",
     "package:android": "node scripts/package-all.mjs --platform android",
-    "package:harmony": "node scripts/package-all.mjs --platform harmony"
+    "package:harmony": "node scripts/package-all.mjs --platform harmony",
+    "package:ios": "node scripts/package-all.mjs --platform ios",
+    "ios:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ios/install.ps1 -Launch"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.2.0",

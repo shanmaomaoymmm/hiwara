@@ -4,19 +4,15 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { showShortToast } from '../../core/toast'
+import { useAutoStatusBar } from '../../composables/useAutoStatusBar'
+import { setupStore, type ProxyMode, type ProxySettings } from '../../core/store'
 
 defineOptions({
   name: 'SetupProxy'
 })
 
-type ProxyMode = 'direct' | 'system' | 'http' | 'socks5'
-
-interface ProxySettings {
-  mode: ProxyMode
-  url: string
-  username?: string
-  password?: string
-}
+// 与设置页一致：按 --color-primary-90 亮度自动适配状态栏文字颜色
+useAutoStatusBar({ cssVar: '--color-primary-90' })
 
 interface ProxyTestResult {
   ok: boolean
@@ -27,8 +23,9 @@ interface ProxyTestResult {
 
 const { t } = useI18n()
 const router = useRouter()
+const setup = setupStore()
 
-// 仅有系统代理能力的平台才展示「系统代理」，否则回落到「无代理」
+// 仅具备「跟随系统代理」功能的平台才展示该选项（桌面端为平台能力，与当前是否配置代理无关）
 const systemAvailable = ref(false)
 const modeOrder = computed<ProxyMode[]>(() =>
   systemAvailable.value
@@ -70,8 +67,13 @@ const addressPlaceholder = computed(() =>
   mode.value === 'socks5' ? 'socks5://host:port' : 'http://host:port'
 )
 
+let navigating = false
 const goBack = () => {
+  if (navigating) return
+  navigating = true
   router.back()
+  // 过渡期间防连点，避免动画叠加；超时后自动解除，防止导航被拦截时卡死
+  window.setTimeout(() => { navigating = false }, 400)
 }
 
 const applySettings = (settings: ProxySettings) => {
@@ -100,6 +102,29 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+async function selectMode(value: ProxyMode) {
+  if (mode.value === value) return
+  mode.value = value
+  testResult.value = null
+  // 无代理 / 跟随系统无需代理地址，也不需要测试连接：选择即保存生效
+  if (needsAddress.value) return
+  saving.value = true
+  try {
+    const saved = await invoke<ProxySettings>('set_proxy_settings', {
+      mode: mode.value,
+      url: address.value.trim(),
+      username: username.value.trim(),
+      password: password.value
+    })
+    applySettings(saved)
+    await setup.saveProxySettings(saved)
+  } catch (error) {
+    showShortToast(String(error))
+  } finally {
+    saving.value = false
+  }
+}
 
 async function testConnection() {
   const url = address.value.trim()
@@ -131,16 +156,15 @@ async function save() {
   }
   saving.value = true
   try {
-    applySettings(
-      await invoke<ProxySettings>('set_proxy_settings', {
-        mode: mode.value,
-        url,
-        username: username.value.trim(),
-        password: password.value
-      })
-    )
+    const saved = await invoke<ProxySettings>('set_proxy_settings', {
+      mode: mode.value,
+      url,
+      username: username.value.trim(),
+      password: password.value
+    })
+    applySettings(saved)
+    await setup.saveProxySettings(saved)
     testResult.value = null
-    showShortToast(t('setup.proxyPage.savedImmediateV2'))
   } catch (error) {
     showShortToast(String(error))
   } finally {
@@ -171,7 +195,7 @@ async function save() {
           role="radio"
           :aria-checked="mode === option.value"
           :disabled="loading"
-          @click="mode = option.value"
+          @click="selectMode(option.value)"
         >
           <span class="dot" aria-hidden="true"></span>
           <span class="modeText">{{ option.label }}</span>
@@ -216,7 +240,7 @@ async function save() {
         />
       </div>
     </div>
-    <div v-if="testResult" class="item2">
+    <div v-if="needsAddress && testResult" class="item2">
       <div class="result" :class="testResult.ok ? 'ok' : 'failed'">
         {{
           testResult.ok
@@ -225,7 +249,7 @@ async function save() {
         }}
       </div>
     </div>
-    <div class="actions">
+    <div v-if="needsAddress" class="actions">
       <button
         type="button"
         class="btn btn-outline"

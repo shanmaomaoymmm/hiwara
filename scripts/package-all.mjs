@@ -69,7 +69,7 @@ for (let i = 0; i < argv.length; i += 1) {
       'Hiwara 全平台打包入口\n\n'
       + '  node scripts/package-all.mjs [选项]\n\n'
       + '选项：\n'
-      + '  --platform win|wincompat|linux|macos|android|harmony|all   （可逗号分隔）\n'
+      + '  --platform win|wincompat|linux|macos|android|harmony|ios|all   （可逗号分隔）\n'
       + '  --arch <架构列表|all>                                     （可逗号分隔）\n'
       + '  --type <包类型列表|all>                                   （可逗号分隔）\n'
       + '  --skip-<platform>                                         跳过某平台\n'
@@ -169,7 +169,7 @@ function winPs(script, args, note = '') {
 }
 
 function nodeScript(script, args, note = '') {
-  return { cmd: 'node', args: [path.join(ROOT, script), ...args], note };
+  return { cmd: process.execPath, args: [path.join(ROOT, script), ...args], note };
 }
 
 /** 在 WSL 的指定 Docker 构建镜像内执行脚本（macOS / loong64 等专用工具链）。 */
@@ -254,6 +254,13 @@ function buildCommands() {
     cmds.push(nodeScript('scripts/package-harmony.mjs', ['--arch', 'arm64', '--build-mode', opts.harmonyMode], 'HarmonyOS HAP'));
   }
 
+  const ios = byPlatform('ios');
+  if (ios.length) {
+    cmds.push(IS_WIN
+      ? winPs('scripts/ios/build.ps1', [], 'iOS 未签名 IPA')
+      : { cmd: 'bash', args: [path.join(ROOT, 'scripts/ios/build.sh')], note: 'iOS 未签名 IPA' });
+  }
+
   return cmds;
 }
 
@@ -281,10 +288,11 @@ if (!env.ok) {
 
 for (const c of commands) {
   log(`=== ${c.note || c.cmd} 开始 ===`);
+  // 不经 cmd.exe 解释参数：否则 WSL 命令中的 && 会被拆开，后半段误在本地 Windows shell 执行
   const r = spawnSync(c.cmd, c.args, {
     cwd: ROOT,
     stdio: 'inherit',
-    shell: IS_WIN,
+    shell: false,
     windowsHide: false,
   });
   if (r.error) throw r.error;
@@ -333,7 +341,7 @@ if (existsSync(RELEASE)) {
     }
   }
   const files = readdirSync(RELEASE)
-    .filter((f) => f.startsWith(`hiwara_${version}_`) && /\.(exe|msi|zip|deb|rpm|tar\.gz|AppImage|dmg|apk|hap)$/.test(f))
+    .filter((f) => f.startsWith(`hiwara_${version}_`) && /\.(exe|msi|zip|deb|rpm|tar\.gz|AppImage|dmg|apk|hap|ipa)$/.test(f))
     .sort();
   if (files.length > 0) {
     const lines = files.map((f) => `${createHash('sha256').update(readFileSync(path.join(RELEASE, f))).digest('hex')} *${f}`);

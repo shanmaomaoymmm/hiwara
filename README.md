@@ -97,6 +97,9 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 
 ### iOS 环境搭建 | iOS environment setup
 
+> 不依赖 macOS / Xcode 的未签名 IPA 构建方式见下方「iOS 无 Xcode 打包」章节。  
+> For the Xcode-free unsigned IPA path, see "iOS without Xcode" under Packaging below.
+
 安装 Xcode 和 Homebrew  
 Install Xcode and Homebrew
 
@@ -399,6 +402,40 @@ lipo -create \
 hdiutil create -volname "Hiwara" -srcfolder Hiwara.app -ov -format UDZO Hiwara-universal.dmg
 ```
 
+### iOS 无 Xcode 打包 | iOS without Xcode (unsigned IPA)
+
+在 Windows（经 WSL）或 Linux 上直接构建未签名、未加密的 arm64 iOS IPA，适用于越狱设备 / vphone：
+`scripts/ios/bootstrap.sh` 准备开源 Swift 5.8.1 + 社区 iPhoneOS16.5 SDK 与 `swift_name` 补丁，
+`scripts/ios/build.sh` 依次编译 Rust `aarch64-apple-ios` staticlib、SwiftRs / Tauri iOS API / 各插件 Swift 静态库，链接 Mach-O 后打包为 `release/hiwara_{version}_ios_arm64_unsigned.ipa`。
+
+```bash
+# Windows（需要 WSL + Rust + Node.js）
+npm run package:ios
+# 仅安装已有 IPA 到 vphone 并启动
+npm run ios:install
+
+# WSL / Linux 直接执行
+bash scripts/ios/bootstrap.sh
+bash scripts/ios/build.sh
+```
+
+详细原理、依赖与排查见 [`doc/agent/ios.md`](doc/agent/ios.md)。
+
+## 🌐 网络与代理 | Network & Proxy
+
+所有与远程服务器的通信（业务 API、图片、媒体流、内嵌外站网页）均经 Rust 层统一转发，WebView 不直连外部服务器。代理提供四档模式：
+
+| 模式 | 行为 | DNS 解析 |
+| --- | --- | --- |
+| 无代理（直连） | Rust 直连目标 | 操作系统解析器（含系统 hosts） |
+| 跟随系统 | 遵循系统 / 环境变量代理设置；未配置时等同直连 | 由系统代理是否接管解析决定 |
+| HTTP 代理 | 绝对请求行 / CONNECT 隧道，支持账号密码 | 由所选代理解析目标域名 |
+| SOCKS5 代理 | RFC1928 握手，支持账号密码 | 由所选代理解析目标域名 |
+
+- 「跟随系统」选项只在具备该系统功能的平台（桌面端）显示，与当前是否已经配置代理无关；移动端默认直连。
+- 应用不注入自定义 hosts 规则：直连天然遵循系统 hosts；一旦经代理，域名解析由代理协议本身决定。
+- 桌面通用版与旧版 Windows 兼容版共用 `%APPDATA%/com.qisato.hiwara/proxy.json`，设置互相同步。
+
 ## 🗓️ 开发进度 | Development progress
 
 * ✅ 登录 | Login
@@ -428,7 +465,7 @@ hdiutil create -volname "Hiwara" -srcfolder Hiwara.app -ov -format UDZO Hiwara-u
 * ✅ 代理设置 | Proxy settings
 * ⬜ DLAN支持 | DLNA support
 * ⬜ DoH 支持 | DoH support
-* ⬜ 鸿蒙系统支持 | HarmonyOS support
+* ✅ 鸿蒙系统支持 | HarmonyOS support
 * 🛑 视频上传 | Video upload
 * 🛑 插画上传 | Illustration upload
 

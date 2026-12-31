@@ -79,7 +79,11 @@ export function initDatabase(): Promise<void> {
           aria2_token TEXT,
           aria2_download TEXT,
           aria2_switch BOOLEAN,
-          max_concurrent_downloads INTEGER DEFAULT 2
+          max_concurrent_downloads INTEGER DEFAULT 2,
+          proxy_mode TEXT DEFAULT 'system',
+          proxy_url TEXT DEFAULT '',
+          proxy_username TEXT DEFAULT '',
+          proxy_password TEXT DEFAULT ''
         );`);
 
         // 根据平台获取合适的默认下载路径
@@ -104,9 +108,15 @@ export function initDatabase(): Promise<void> {
           imageSavePath = await join(imagePath, 'iwara');
         }
 
-        await sqlDB.execute(`INSERT INTO setup (auto_play, reconnect, definition, search_mode, language, video_save_path, image_save_path, aria2_rpc, aria2_token, aria2_download, aria2_switch) VALUES (TRUE, 1, 'Source', 0, 'auto', ?, ?, '', '', '', FALSE);`, [videoSavePath, imageSavePath]);
+        await sqlDB.execute(`INSERT INTO setup (auto_play, reconnect, definition, search_mode, language, video_save_path, image_save_path, aria2_rpc, aria2_token, aria2_download, aria2_switch, proxy_mode, proxy_url, proxy_username, proxy_password) VALUES (TRUE, 1, 'Source', 0, 'auto', ?, ?, '', '', '', FALSE, 'system', '', '', '');`, [videoSavePath, imageSavePath]);
       } else {
-        await migrateTable('setup', { max_concurrent_downloads: 'max_concurrent_downloads INTEGER DEFAULT 2' });
+        await migrateTable('setup', {
+          max_concurrent_downloads: 'max_concurrent_downloads INTEGER DEFAULT 2',
+          proxy_mode: "proxy_mode TEXT DEFAULT 'system'",
+          proxy_url: "proxy_url TEXT DEFAULT ''",
+          proxy_username: "proxy_username TEXT DEFAULT ''",
+          proxy_password: "proxy_password TEXT DEFAULT ''"
+        });
       }
 
       // 独立检查并创建视频历史表
@@ -332,7 +342,11 @@ export async function getSetupData(): Promise<any> {
         aria2_rpc: '',
         aria2_token: '',
         aria2_download: '~/Downloads/Iwara',
-        aria2_switch: false
+        aria2_switch: false,
+        proxy_mode: 'system',
+        proxy_url: '',
+        proxy_username: '',
+        proxy_password: ''
       };
     }
   } catch (error) {

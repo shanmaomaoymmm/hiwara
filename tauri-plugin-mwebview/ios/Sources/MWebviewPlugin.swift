@@ -1,43 +1,69 @@
+import SwiftRs
+import Tauri
 import UIKit
 import WebKit
-import TauriPluginIOS
 
-/// Tauri 插件入口 - 移动端 WebView 支持
+private struct PingArgs: Decodable {
+    let value: String?
+}
+
+private struct CreateWebviewArgs: Decodable {
+    let url: String
+    let x: Double?
+    let y: Double?
+    let width: Double?
+    let height: Double?
+    let transparent: Bool?
+}
+
+private struct UpdateWebviewBoundsArgs: Decodable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
+private struct InjectScriptArgs: Decodable {
+    let script: String
+}
+
+private struct InjectInitScriptArgs: Decodable {
+    let cssRules: String?
+}
+
+/// Tauri v2 插件入口：在 iOS 主 WebView 之上叠加嵌入式 WKWebView。
 @objc(MWebviewPlugin) public class MWebviewPlugin: Plugin {
     private var webviewHandler: WebviewHandler?
 
     /// Ping - 测试插件桥接
-    @objc func ping(_ invoke: Invoke) throws {
-        let response = PluginResponse.data(["success": true, "message": "MWebview plugin is alive on iOS"])
-        invoke.resolve(response)
+    @objc public func ping(_ invoke: Invoke) throws {
+        let args = try? invoke.parseArgs(PingArgs.self)
+        invoke.resolve(["success": true, "message": "MWebview plugin is alive on iOS", "value": args?.value ?? ""])
     }
 
     /// 创建嵌入式 WebView
-    @objc func createWebview(_ invoke: Invoke) throws {
-        guard let url = invoke.getString("url") else {
-            invoke.reject("URL is required")
+    @objc public func createWebview(_ invoke: Invoke) throws {
+        let args: CreateWebviewArgs
+        do {
+            args = try invoke.parseArgs(CreateWebviewArgs.self)
+        } catch {
+            invoke.reject("Invalid arguments for createWebview")
             return
         }
-        let x = invoke.getDouble("x") ?? 0.0
-        let y = invoke.getDouble("y") ?? 0.0
-        let width = invoke.getDouble("width") ?? 0.0
-        let height = invoke.getDouble("height") ?? 0.0
-        let transparent = invoke.getBool("transparent") ?? false
 
         let handler = WebviewHandler()
         self.webviewHandler = handler
 
         handler.createWebview(
-            url: url,
-            x: CGFloat(x),
-            y: CGFloat(y),
-            width: CGFloat(width),
-            height: CGFloat(height),
-            transparent: transparent
+            url: args.url,
+            x: CGFloat(args.x ?? 0.0),
+            y: CGFloat(args.y ?? 0.0),
+            width: CGFloat(args.width ?? 0.0),
+            height: CGFloat(args.height ?? 0.0),
+            transparent: args.transparent ?? false
         ) { success, error in
             if success {
-                let response = PluginResponse.data(["success": true])
-                invoke.resolve(response)
+                invoke.resolve(["success": true])
             } else {
                 invoke.reject(error ?? "Failed to create webview")
             }
@@ -45,42 +71,45 @@ import TauriPluginIOS
     }
 
     /// 更新 WebView 边界
-    @objc func updateWebviewBounds(_ invoke: Invoke) throws {
-        let x = invoke.getDouble("x") ?? 0.0
-        let y = invoke.getDouble("y") ?? 0.0
-        let width = invoke.getDouble("width") ?? 0.0
-        let height = invoke.getDouble("height") ?? 0.0
+    @objc public func updateWebviewBounds(_ invoke: Invoke) throws {
+        let args: UpdateWebviewBoundsArgs
+        do {
+            args = try invoke.parseArgs(UpdateWebviewBoundsArgs.self)
+        } catch {
+            invoke.reject("Invalid arguments for updateWebviewBounds")
+            return
+        }
 
         webviewHandler?.updateBounds(
-            x: CGFloat(x),
-            y: CGFloat(y),
-            width: CGFloat(width),
-            height: CGFloat(height)
+            x: CGFloat(args.x),
+            y: CGFloat(args.y),
+            width: CGFloat(args.width),
+            height: CGFloat(args.height)
         )
 
-        let response = PluginResponse.data(["success": true])
-        invoke.resolve(response)
+        invoke.resolve(["success": true])
     }
 
     /// 销毁 WebView
-    @objc func destroyWebview(_ invoke: Invoke) throws {
+    @objc public func destroyWebview(_ invoke: Invoke) throws {
         webviewHandler?.destroy()
-
-        let response = PluginResponse.data(["success": true])
-        invoke.resolve(response)
+        webviewHandler = nil
+        invoke.resolve(["success": true])
     }
 
     /// 注入 JavaScript 脚本（页面加载后）
-    @objc func injectScript(_ invoke: Invoke) throws {
-        guard let script = invoke.getString("script") else {
+    @objc public func injectScript(_ invoke: Invoke) throws {
+        let args: InjectScriptArgs
+        do {
+            args = try invoke.parseArgs(InjectScriptArgs.self)
+        } catch {
             invoke.reject("Script is required")
             return
         }
 
-        webviewHandler?.injectScript(script: script) { success, error in
+        webviewHandler?.injectScript(script: args.script) { success, error in
             if success {
-                let response = PluginResponse.data(["success": true])
-                invoke.resolve(response)
+                invoke.resolve(["success": true])
             } else {
                 invoke.reject(error ?? "Failed to inject script")
             }
@@ -88,11 +117,9 @@ import TauriPluginIOS
     }
 
     /// 注入初始化脚本/CSS（页面加载前）
-    @objc func injectInitScript(_ invoke: Invoke) throws {
-        guard let cssRules = invoke.getString("cssRules") else {
-            invoke.reject("cssRules is required")
-            return
-        }
+    @objc public func injectInitScript(_ invoke: Invoke) throws {
+        let args = try? invoke.parseArgs(InjectInitScriptArgs.self)
+        let cssRules = args?.cssRules ?? ""
 
         // 构建注入 CSS 的 JavaScript
         let script = """
@@ -106,23 +133,22 @@ import TauriPluginIOS
         """
 
         webviewHandler?.setInitScript(script: script)
-
-        let response = PluginResponse.data(["success": true])
-        invoke.resolve(response)
+        invoke.resolve(["success": true])
     }
 
     /// WebView 后退
-    @objc func webviewGoBack(_ invoke: Invoke) throws {
+    @objc public func webviewGoBack(_ invoke: Invoke) throws {
         webviewHandler?.goBack()
-
-        let response = PluginResponse.data(["success": true])
-        invoke.resolve(response)
+        invoke.resolve(["success": true])
     }
 
     /// 检查能否后退
-    @objc func webviewCanGoBack(_ invoke: Invoke) throws {
-        let canGoBack = webviewHandler?.canGoBack() ?? false
-        let response = PluginResponse.data(["canGoBack": canGoBack])
-        invoke.resolve(response)
+    @objc public func webviewCanGoBack(_ invoke: Invoke) throws {
+        invoke.resolve(["canGoBack": webviewHandler?.canGoBack() ?? false])
     }
+}
+
+@_cdecl("init_plugin_mwebview")
+public func initPlugin() -> Plugin {
+    return MWebviewPlugin()
 }

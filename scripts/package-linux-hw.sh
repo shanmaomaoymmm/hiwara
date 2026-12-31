@@ -12,12 +12,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/src-tauri/tauri.conf.json" | head -1)"
 SRC="$ROOT/release/hiwara_${VERSION}_linux_arm64_portable-full.tar.gz"
+# 兼容旧命名：package_app_linux_appimage_targz.sh 原样输出 hiwara_<ver>_linux-full_arm64.tar.gz，
+# 统一入口在全部步骤结束后才归一化文件名，因此本脚本需同时接受旧名底包。
+LEGACY_SRC="$ROOT/release/hiwara_${VERSION}_linux-full_arm64.tar.gz"
+SRC_FROM_ARG=0
 OUT="$ROOT/release/hiwara_${VERSION}_linux_arm64_portable-hw.tar.gz"
 IMAGE="hiwara-builder-arm64:latest"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --src) SRC="$(realpath "$2")"; shift 2 ;;
+    --src) SRC="$(realpath "$2")"; SRC_FROM_ARG=1; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "未知参数: $1" >&2; exit 1 ;;
@@ -29,6 +33,10 @@ die() { printf '[hiwara-hw] 错误: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令: $1"; }
 need tar; need docker
 
+if [ "$SRC_FROM_ARG" = 0 ] && [ ! -f "$SRC" ] && [ -f "$LEGACY_SRC" ]; then
+  SRC="$LEGACY_SRC"
+  log "使用旧命名底包: $LEGACY_SRC"
+fi
 [ -f "$SRC" ] || die "缺少 arm64 自包含底包: $SRC（请先构建 linux-full arm64）"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || die "缺少 Docker 镜像: $IMAGE"
 

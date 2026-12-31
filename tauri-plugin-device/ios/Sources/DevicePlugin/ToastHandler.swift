@@ -29,8 +29,12 @@ class ToastHandler {
         // Determine duration - short is about 2 seconds, long is about 3.5 seconds
         let displayDuration: TimeInterval = duration.lowercased() == "long" ? 3.5 : 2.0
         
-        // Get the key window's root view controller
-        guard let viewController = UIApplication.shared.windows.first?.rootViewController else {
+        // iOS 15+ 通过 connectedScenes 获取 key window，避免 UIApplication.shared.windows 废弃 API
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let window = scene.windows.first(where: { $0.isKeyWindow }),
+              let viewController = window.rootViewController else {
             print("Could not find root view controller to present toast")
             return
         }

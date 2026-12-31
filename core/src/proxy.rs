@@ -40,17 +40,14 @@ impl Default for ProxyMode {
     fn default() -> Self {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
+            // 移动端不具备「跟随系统代理」能力，第二默认回落为无代理
             Self::Direct
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            // 桌面端只有在确实存在系统/环境代理时才默认跟随系统，否则默认直连，
-            // 避免在没有系统代理功能的系统上显示「系统代理」却等同直连。
-            if system_proxy_supported() {
-                Self::System
-            } else {
-                Self::Direct
-            }
+            // 桌面端第一默认恒为系统代理（未配置系统代理时即等同直连），
+            // 与当前系统是否实际配置了代理无关
+            Self::System
         }
     }
 }
@@ -208,15 +205,8 @@ fn normalize_for_platform(settings: ProxySettings) -> ProxySettings {
             };
         }
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        if settings.mode == ProxyMode::System && !system_proxy_supported() {
-            return ProxySettings {
-                mode: ProxyMode::Direct,
-                ..settings
-            };
-        }
-    }
+    // 桌面端保留 system：即使当前系统未配置代理，「跟随系统」仍表示完全遵循
+    // 系统/环境代理策略（未配置即直连），不应在保存时悄悄改写成 direct。
     settings
 }
 
@@ -447,28 +437,17 @@ pub fn get_proxy_settings() -> ProxySettings {
     normalize_for_platform(current())
 }
 
-/// 当前平台 / 环境是否存在可用的系统代理；移动端及未配置系统代理时返回 false。
+/// 当前平台是否具备「跟随系统代理」功能（供 UI 决定是否展示该选项）。
+/// 桌面端均支持，与当前系统是否已配置代理无关；移动端不支持，默认直连。
 #[cfg_attr(feature = "tauri-commands", tauri::command)]
 pub fn system_proxy_available() -> bool {
-    system_proxy_supported()
-}
-
-fn system_proxy_supported() -> bool {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         false
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let matcher = Matcher::from_system();
-        ["http://api.iwara.tv:80", "https://api.iwara.tv:443"]
-            .iter()
-            .any(|target| {
-                http::Uri::try_from(*target)
-                    .ok()
-                    .and_then(|uri| matcher.intercept(&uri))
-                    .is_some()
-            })
+        true
     }
 }
 
@@ -761,19 +740,19 @@ mod tests {
 
     #[test]
     fn default_and_normalize_follow_platform_capability() {
-        let supported = system_proxy_supported();
+        let desktop = cfg!(not(any(target_os = "android", target_os = "ios")));
+        // UI 能力只取决于平台，与当前系统是否配置代理无关
+        assert_eq!(system_proxy_available(), desktop);
+        // 第一默认：桌面端恒为系统代理；无系统代理能力的移动端回落为无代理
         assert_eq!(
             ProxyMode::default(),
-            if supported {
-                ProxyMode::System
-            } else {
-                ProxyMode::Direct
-            }
+            if desktop { ProxyMode::System } else { ProxyMode::Direct }
         );
+        // 桌面端显式选择「跟随系统」后应原样保留
         let legacy = ProxySettings::new(ProxyMode::System, String::new());
         assert_eq!(
             normalize_for_platform(legacy).mode,
-            if supported {
+            if desktop {
                 ProxyMode::System
             } else {
                 ProxyMode::Direct

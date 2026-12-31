@@ -1,7 +1,7 @@
 /**
  * 打包矩阵：平台 × 格式 × 架构。
  *
- * 以用户清单为准，逐项登记目标产物；当前支持 48 项，其余 14 项显式标为
+ * 以用户清单为准，逐项登记目标产物；当前支持 49 项（含 iOS 未签名 IPA），其余 14 项显式标为
  * unsupported 并给出原因（「组合不支持的可以先不打包」），不伪造产物。
  *
  * 宿主入口分离：Windows 用 ps1 原生入口并可经 WSL 打包 Linux / macOS；
@@ -94,6 +94,13 @@ export const PLATFORMS = {
     typeLabels: { hap: 'hap' },
     suffix: { hap: 'release_unsigned.hap' },
   },
+  ios: {
+    label: 'iOS',
+    archs: ['arm64'],
+    types: ['ipa'],
+    typeLabels: { ipa: 'ipa（未签名未加密）' },
+    suffix: { ipa: 'unsigned.ipa' },
+  },
 };
 
 /** 底层 runner 清单：package-all.mjs 据此把组合聚合成尽量少的底层调用。
@@ -110,6 +117,7 @@ export const RUNNERS = {
   macos: 'scripts/macos/build.sh',
   android: 'package_app_android.ps1',
   harmony: 'scripts/package-harmony.mjs',
+  ios: 'scripts/ios/build.ps1',
 };
 
 /**
@@ -162,6 +170,10 @@ export function checkCombination(platform, arch, type) {
   }
   if (platform === 'harmony') {
     return { supported: true, reason: 'DevEco hvigor + ohos-rs NAPI HAP' };
+  }
+  if (platform === 'ios') {
+    if (arch !== 'arm64') return { supported: false, reason: 'iOS 仅 arm64' };
+    return { supported: true, reason: '无 macOS/Xcode 路线：WSL 内开源 Swift + 社区 iPhoneOS SDK + ld64.lld，产未签名未加密 IPA' };
   }
   return { supported: false, reason: `未知平台: ${platform}` };
 }

@@ -59,30 +59,28 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY src-tauri/Cargo.toml src-tauri/Cargo.lock ./src-tauri/
 
-# 复制本地插件（路径依赖）
-COPY tauri-plugin-device ./tauri-plugin-device
-COPY tauri-plugin-mwebview ./tauri-plugin-mwebview
-
 # 安装 npm 依赖
 RUN npm ci
 
-# 复制全部源码
+# 复制全部源码（.dockerignore 已排除 **/target/ 等构建产物）
 COPY . .
 
 # Cargo 镜像配置（放在最后，改配置只影响编译层，不影响 npm ci/apt 等前置缓存）
 COPY docker/config/cargo-config.toml "$CARGO_HOME/config.toml"
 
 # 选择要打包的格式（通过 --build-arg BUNDLES 传入）
+# cargo 缓存与 target 通过 BuildKit cache mount 外置，不进入镜像层
 ARG BUNDLES="deb rpm appimage"
-RUN . "$HOME/.cargo/env" && \
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
+    --mount=type=cache,target=/app/src-tauri/target \
+    . "$HOME/.cargo/env" && \
     for bundle in $BUNDLES; do \
         echo "Building: $bundle"; \
         npx tauri build --target riscv64gc-unknown-linux-gnu --bundles "$bundle" || \
         echo "[!] $bundle 打包失败，继续下一个..."; \
-    done
-
-# 读取版本号并重命名产物
-RUN VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"version": *"\([^"]*\)".*/\1/') && \
+    done && \
+    VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"version": *"\([^"]*\)".*/\1/') && \
     mkdir -p /build-output && \
     for dir in deb rpm appimage; do \
         for f in $(find src-tauri/target/riscv64gc-unknown-linux-gnu/release/bundle/$dir -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) 2>/dev/null); do \
@@ -96,7 +94,6 @@ RUN VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"v
             fi; \
         done; \
     done && \
-    rm -rf src-tauri/target && \
     echo "=== 产物列表 ===" && ls -lh /build-output/
 
 # 运行时将产物复制到挂载的 /output 目录

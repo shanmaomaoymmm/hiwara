@@ -28,6 +28,7 @@
 # ============================================================
 
 set -e
+export DOCKER_BUILDKIT=1
 
 DOCKER_OUTPUT_DIR="docker/release"
 LOG_DIR="docker/logs"
@@ -252,8 +253,8 @@ BUILD_ARGS="$(read_build_args)"
 # 构建 x86_64
 # ============================================================
 build_amd64() {
-    docker build $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
-        -t hiwara-builder-amd64 -f docker/Dockerfile.x64 .
+    docker build --force-rm $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
+        -t hiwara-builder-amd64 -f docker/Dockerfile.x64 . || return 1
     docker run --rm --user "$(id -u):$(id -g)" \
         -v "$(pwd)/$DOCKER_OUTPUT_DIR/amd64:/output" hiwara-builder-amd64
 }
@@ -262,8 +263,8 @@ build_amd64() {
 # 构建 i386
 # ============================================================
 build_i386() {
-    docker build $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
-        -t hiwara-builder-i386 -f docker/Dockerfile.i386 .
+    docker build --force-rm $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
+        -t hiwara-builder-i386 -f docker/Dockerfile.i386 . || return 1
     docker run --rm --user "$(id -u):$(id -g)" \
         -v "$(pwd)/$DOCKER_OUTPUT_DIR/i386:/output" hiwara-builder-i386
 }
@@ -272,8 +273,8 @@ build_i386() {
 # 构建 ARM64
 # ============================================================
 build_arm64() {
-    docker build $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
-        -t hiwara-builder-arm64 -f docker/Dockerfile.arm64 .
+    docker build --force-rm $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
+        -t hiwara-builder-arm64 -f docker/Dockerfile.arm64 . || return 1
     docker run --rm --user "$(id -u):$(id -g)" \
         -v "$(pwd)/$DOCKER_OUTPUT_DIR/arm64:/output" hiwara-builder-arm64
 }
@@ -282,8 +283,8 @@ build_arm64() {
 # 构建 RISC-V 64
 # ============================================================
 build_riscv64() {
-    docker build $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
-        -t hiwara-builder-riscv64 -f docker/Dockerfile.riscv64 .
+    docker build --force-rm $BUILD_ARGS --build-arg "BUNDLES=$BUNDLES_STR" \
+        -t hiwara-builder-riscv64 -f docker/Dockerfile.riscv64 . || return 1
     docker run --rm --user "$(id -u):$(id -g)" \
         -v "$(pwd)/$DOCKER_OUTPUT_DIR/riscv64:/output" hiwara-builder-riscv64
 }
@@ -311,4 +312,6 @@ echo "全部完成！"
 echo "输出目录: $RELEASE_DIR/"
 ls -lh "$RELEASE_DIR"/hiwara_${VERSION}_linux_* 2>/dev/null || echo "(无)"
 echo "========================================"
-[ "$FAILED" = 1 ] && exit 1
+if [ "$FAILED" = 1 ]; then
+    exit 1
+fi

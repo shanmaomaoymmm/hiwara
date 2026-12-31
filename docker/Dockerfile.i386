@@ -52,22 +52,23 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY src-tauri/Cargo.toml src-tauri/Cargo.lock ./src-tauri/
-COPY tauri-plugin-device ./tauri-plugin-device
-COPY tauri-plugin-mwebview ./tauri-plugin-mwebview
 RUN npm ci
 
 COPY . .
 COPY docker/config/cargo-config.toml "$CARGO_HOME/config.toml"
 
+# cargo 缓存与 target 通过 BuildKit cache mount 外置，不进入镜像层
 ARG BUNDLES="deb rpm"
-RUN . "$HOME/.cargo/env" && \
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
+    --mount=type=cache,target=/app/src-tauri/target \
+    . "$HOME/.cargo/env" && \
     for bundle in $BUNDLES; do \
         echo "Building: $bundle"; \
         npx tauri build --target i686-unknown-linux-gnu --bundles "$bundle" || \
         echo "[!] $bundle 打包失败，继续下一个..."; \
-    done
-
-RUN VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"version": *"\([^"]*\)".*/\1/') && \
+    done && \
+    VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"version": *"\([^"]*\)".*/\1/') && \
     mkdir -p /build-output && \
     for dir in deb rpm; do \
         for f in $(find src-tauri/target/i686-unknown-linux-gnu/release/bundle/$dir -type f \( -name '*.deb' -o -name '*.rpm' \) 2>/dev/null); do \
@@ -75,7 +76,6 @@ RUN VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"v
             cp "$f" "/build-output/hiwara_${VERSION}_linux_i386.${ext}"; \
         done; \
     done && \
-    rm -rf src-tauri/target && \
     echo "=== 产物列表 ===" && ls -lh /build-output/
 
 CMD mkdir -p /output && cp -r /build-output/* /output/ && ls -lh /output/
