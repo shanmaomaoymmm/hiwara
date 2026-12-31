@@ -1,5 +1,7 @@
-node_modules/
-src-tauri/target/
+**/target/
+**/node_modules/
+src-tauri/gen/android/
+src-tauri/gen/schemas/
 .git/
 .vscode/
 edit/
@@ -10,3 +12,16 @@ test/
 *.psd
 *.ai
 *.xmind
+*.log
+release/
+.deps-cache/
+docker/release/
+docker/logs/
+dist/
+tmp/
+.workbuddy/
+harmony/
+.package-all.log
+.resume-package.py
+.vphone-*.jpg
+

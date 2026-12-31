@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { invoke } from '@tauri-apps/api/core'
 import { useAutoStatusBar } from '../composables/useAutoStatusBar'
 import { setupStore } from '../core/store'
 import { storeToRefs } from 'pinia'
@@ -18,32 +17,22 @@ useAutoStatusBar({ cssVar: '--color-primary-90' })
 const { t } = useI18n()
 const router = useRouter()
 const setup = setupStore()
-const { autoPlay, definition, searchMode, aria2Switch, language } = storeToRefs(setup)
+const { autoPlay, definition, searchMode, aria2Switch, language, proxyMode } = storeToRefs(setup)
 
 // 退出登录确认弹窗
 const showLogoutDialog = ref(false)
 
-// 代理模式由 Rust 侧持有，每次回到设置页重新读取，避免 keep-alive 缓存旧值
-type ProxyMode = 'system' | 'manual' | 'direct'
-const proxyMode = ref<ProxyMode>('system')
+// 代理模式显示在 setupStore 中统一管理，与代理页保存同步，避免 keep-alive 缓存旧值
+// 「跟随系统」的可见性由平台能力决定（见 system_proxy_available），显示值不在此降级
 const proxyModeLabel = computed(() => {
-  const keys: Record<ProxyMode, string> = {
+  const keys: Record<string, string> = {
     system: 'setup.proxyPage.modeSystem',
-    manual: 'setup.proxyPage.modeManual',
-    direct: 'setup.proxyPage.modeDirect'
+    direct: 'setup.proxyPage.modeDirect',
+    http: 'setup.proxyPage.modeHttp',
+    socks5: 'setup.proxyPage.modeSocks5'
   }
-  return t(keys[proxyMode.value])
+  return t(keys[proxyMode.value] || keys.direct)
 })
-async function refreshProxyState() {
-  try {
-    const settings = await invoke<{ mode: ProxyMode; url: string }>('get_proxy_settings')
-    proxyMode.value = settings.mode
-  } catch (error) {
-    console.error('读取代理设置失败:', error)
-  }
-}
-onMounted(refreshProxyState)
-onActivated(refreshProxyState)
 
 // 返回上一页
 const goBack = () => {

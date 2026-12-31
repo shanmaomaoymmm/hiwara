@@ -1,10 +1,13 @@
-// swift-tools-version:5.9
+// swift-tools-version:5.5
+// 与 Tauri v2 官方 ios-spm 插件模板保持一致；Tauri 模块由
+// `tauri ios init` 或 Linux 交叉构建时提供的 ../.tauri/tauri-api 供给。
 import PackageDescription
 
 let package = Package(
     name: "tauri-plugin-mwebview",
     platforms: [
-        .iOS(.v13),
+        .macOS(.v10_13),
+        .iOS(.v15),
     ],
     products: [
         .library(
@@ -14,14 +17,12 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/tauri-apps/tauri-plugin-ios", from: "2.0.0"),
+        .package(name: "Tauri", path: "../.tauri/tauri-api")
     ],
     targets: [
         .target(
             name: "tauri-plugin-mwebview",
-            dependencies: [
-                .product(name: "TauriPluginIOS", package: "tauri-plugin-ios"),
-            ],
+            dependencies: [.byName(name: "Tauri")],
             path: "Sources"
         ),
     ]

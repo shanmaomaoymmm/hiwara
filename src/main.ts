@@ -67,8 +67,10 @@ app.config.globalProperties.$hammer = Hammer;
 import Ripple from './directives/ripple';
 app.directive('ripple', Ripple);
 
-// 在挂载应用之前，统一初始化所有 Store
+// 在挂载应用之前，统一初始化所有 Store 与本地媒体转发网关地址
 await initializeAllStores();
+const { initMediaProxy } = await import('./utils/mediaProxy');
+await initMediaProxy();
 
 // 初始化 i18n 语言（根据 store 中的设置）
 initI18nLanguage();

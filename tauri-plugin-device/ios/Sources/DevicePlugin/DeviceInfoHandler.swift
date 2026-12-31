@@ -43,13 +43,14 @@ class DeviceInfoHandler: NSObject {
         UIDevice.current.isBatteryMonitoringEnabled = true
         
         let level: Int
-        if UIDevice.current.batteryLevel == UIDevice.BatteryLevel.unknown {
+        // UIKit 用 -1.0 表示无法获取电量（无 UIDevice.BatteryLevel 枚举）
+        if UIDevice.current.batteryLevel < 0 {
             level = 100
         } else {
             level = Int(UIDevice.current.batteryLevel * 100)
         }
         
-        let isCharging = UIDevice.current.batteryState == .charging || 
+        let isCharging = UIDevice.current.batteryState == .charging ||
                          UIDevice.current.batteryState == .full
         
         invoke.resolve([

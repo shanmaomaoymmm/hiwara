@@ -1,13 +1,24 @@
 {
   "name": "hiwara",
   "private": true,
-  "version": "0.3.8",
+  "version": "0.3.9",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "package:all": "node scripts/package-all.mjs",
+    "package:check": "node scripts/package-all.mjs --check-only",
+    "package:dry-run": "node scripts/package-all.mjs --dry-run",
+    "package:win": "node scripts/package-all.mjs --platform win",
+    "package:wincompat": "node scripts/package-all.mjs --platform wincompat",
+    "package:linux": "node scripts/package-all.mjs --platform linux",
+    "package:macos": "node scripts/package-all.mjs --platform macos",
+    "package:android": "node scripts/package-all.mjs --platform android",
+    "package:harmony": "node scripts/package-all.mjs --platform harmony",
+    "package:ios": "node scripts/package-all.mjs --platform ios",
+    "ios:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ios/install.ps1 -Launch"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.2.0",

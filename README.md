@@ -97,6 +97,9 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 
 ### iOS 环境搭建 | iOS environment setup
 
+> 不依赖 macOS / Xcode 的未签名 IPA 构建方式见下方「iOS 无 Xcode 打包」章节。  
+> For the Xcode-free unsigned IPA path, see "iOS without Xcode" under Packaging below.
+
 安装 Xcode 和 Homebrew  
 Install Xcode and Homebrew
 
@@ -143,17 +146,29 @@ npx tauri android run
 
 ## 📦 打包App | Packaging App
 
-### Windows & Android
+### 统一入口与宿主能力 | Unified entry & host capability
 
-Windows 打包脚本 [`package_app.ps1`](package_app.ps1) 同时支持 Windows 和 Android 打包。
-The [`package_app.ps1`](package_app.ps1) script supports both Windows and Android packaging.
+打包统一由 [`scripts/package-all.mjs`](scripts/package-all.mjs) 调度（矩阵定义见 [`scripts/lib/package-matrix.mjs`](scripts/lib/package-matrix.mjs)，环境预检见 [`scripts/lib/package-env.mjs`](scripts/lib/package-env.mjs)）：
 
-```powershell
-.\package_app.ps1
+```bash
+npm run package:check    # 仅环境预检（依赖需预先安装，脚本不自动安装）
+npm run package:dry-run  # 打印矩阵与待执行命令，不构建
+npm run package:all      # 打包全部支持组合，并生成 release/SHA256SUMS
+npm run package:linux    # 只打指定平台：win / wincompat / linux / macos / android / harmony
 ```
 
-该脚本会自动检查 Rust target 并构建 Windows 和 Android 应用。  
-It automatically checks Rust targets and builds both Windows and Android apps.
+**Windows 与 Linux 打包入口分离，能力不对称：**
+- Windows 宿主：原生入口 [`package_app_windows.ps1`](package_app_windows.ps1)（ps1）+ [`package_app_android.ps1`](package_app_android.ps1)；安装 WSL + WSL 内 Docker 与 Linux 依赖后，可经 WSL 打包 Linux / macOS。
+- Linux 宿主：原生入口 [`package_app_linux_docker.sh`](package_app_linux_docker.sh) 等（sh）；缺少 MSVC / NSIS / WiX / WebView2 CAB / Gradle，**无法打包 Windows 与 Android**（统一入口会自动跳过并说明原因）。
+
+### Windows & Android
+
+Windows 原生打包入口为 [`package_app_windows.ps1`](package_app_windows.ps1)，Android 为 [`package_app_android.ps1`](package_app_android.ps1)：
+
+```powershell
+.\package_app_windows.ps1 --arch x64 --bundle nsis msi portable portable-noenv
+.\package_app_android.ps1
+```
 
 **Windows 手动打包 | Manual Windows build：**
 
@@ -180,22 +195,7 @@ npm run tauri android build -- --apk --split-per-abi
 
 ### Linux
 
-#### 脚本打包 | Script packaging
-
-- [`package_app_linux_arm64.sh`](package_app_linux_arm64.sh) — ARM64 交叉编译（deb / rpm / appimage）
-
-```bash
-./package_app_linux_arm64.sh
-```
-
-> ARM64 交叉编译需要 ARM64 系统库。x86_64 和 ARM64 的 WebKit 库无法共存，运行前需移除冲突包。  
-> ARM64 cross-compilation requires ARM64 system libraries. x86_64 and ARM64 WebKit libraries conflict, remove conflicting packages before running:
-
-```bash
-sudo apt remove -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev
-```
-
-#### Docker 打包（推荐） | Docker packaging（recommended）
+#### Docker 打包 | Docker packaging
 
 Docker 打包脚本 [`package_app_linux_docker.sh`](package_app_linux_docker.sh) 在隔离环境中构建，无需安装本地系统依赖，支持多架构一键打包。
 The [`package_app_linux_docker.sh`](package_app_linux_docker.sh) script builds in an isolated environment without local system dependencies, supporting multi-architecture one-click packaging.
@@ -204,21 +204,21 @@ The [`package_app_linux_docker.sh`](package_app_linux_docker.sh) script builds i
 
 | 架构 | Dockerfile | 构建方式 | Build type | 输出目录 | Output dir |
 |------|-----------|---------|------------|---------|------------|
-| x86_64 | [`docker/Dockerfile.x64`](docker/Dockerfile.x64) | 原生编译 | Native | `docker/release/x64/` |
+| amd64 | [`docker/Dockerfile.x64`](docker/Dockerfile.x64) | 原生编译 | Native | `docker/release/amd64/` |
 | ARM64 | [`docker/Dockerfile.arm64`](docker/Dockerfile.arm64) | 交叉编译 | Cross-compile | `docker/release/arm64/` |
 | RISC-V 64 | [`docker/Dockerfile.riscv64`](docker/Dockerfile.riscv64) | 交叉编译 | Cross-compile | `docker/release/riscv64/` |
 
 **基本使用 | Basic usage：**
 
 ```bash
-# x64 + ARM64 all formats (default)
+# amd64 + ARM64 all formats (default)
 ./package_app_linux_docker.sh
 
 # Specify architectures and bundle formats
-./package_app_linux_docker.sh --arch x64 arm64 --bundle deb rpm
+./package_app_linux_docker.sh --arch amd64 arm64 --bundle deb rpm
 
-# Build only x64 deb package
-./package_app_linux_docker.sh --arch x64 --bundle deb
+# Build only amd64 deb package
+./package_app_linux_docker.sh --arch amd64 --bundle deb
 
 # Build only RISC-V 64
 ./package_app_linux_docker.sh --arch riscv64
@@ -251,21 +251,21 @@ The base image is built locally via `debootstrap` from USTC mirror, no Docker Hu
 
 #### AppImage / tar.gz 打包 | AppImage & tar.gz packaging
 
-[`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh) 基于已有 `.deb` 产物组装标准 type-2 AppImage 与便携 tar.gz，一次产出**两个变体**：`linux`（与 deb/rpm 一致，不内嵌依赖）和 `linux_full`（内嵌 WebKitGTK 4.1 / GTK3 及其整条依赖链共 225 个共享库）。全程离线，不依赖 tauri 打包时从 GitHub 下载 linuxdeploy / AppRun。
-The [`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh) script assembles a standard type-2 AppImage and a portable tar.gz from the existing `.deb` artifacts and produces **two variants**: `linux` (no bundled deps, same as deb/rpm) and `linux_full` (bundles WebKitGTK 4.1 / GTK3 plus their full chain, 225 shared libraries). Everything runs offline, without tauri downloading linuxdeploy / AppRun from GitHub.
+[`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh) 基于已有 `.deb` 产物组装标准 type-2 AppImage 与便携 tar.gz，一次产出**两个变体**：`linux`（与 deb/rpm 一致，不内嵌依赖）和 `linux-full`（内嵌 WebKitGTK 4.1 / GTK3 及其整条依赖链共 225 个共享库）。全程离线，不依赖 tauri 打包时从 GitHub 下载 linuxdeploy / AppRun。
+The [`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh) script assembles a standard type-2 AppImage and a portable tar.gz from the existing `.deb` artifacts and produces **two variants**: `linux` (no bundled deps, same as deb/rpm) and `linux-full` (bundles WebKitGTK 4.1 / GTK3 plus their full chain, 225 shared libraries). Everything runs offline, without tauri downloading linuxdeploy / AppRun from GitHub.
 
 ```bash
-# 三个架构（x64 / arm64 / riscv64）
+# 三个架构（amd64 / arm64 / riscv64）
 ./package_app_linux_appimage_targz.sh
 
 # 指定架构
-./package_app_linux_appimage_targz.sh --arch x64 arm64
+./package_app_linux_appimage_targz.sh --arch amd64 arm64
 
-# 只要其中一个变体（linux = 不内嵌依赖；linux_full = 内嵌全部依赖）
-./package_app_linux_appimage_targz.sh --variant linux_full
+# 只要其中一个变体（linux = 不内嵌依赖；linux-full = 内嵌全部依赖）
+./package_app_linux_appimage_targz.sh --variant linux-full
 
 # Windows 下通过 WSL 执行
-.\package_app_linux_appimage_targz.ps1 -Arch x64,arm64
+wsl -d Debian -- bash -lc "cd '$(wslpath -a .)' && bash package_app_linux_appimage_targz.sh --arch amd64 arm64"
 ```
 
 输出 | Output：
@@ -274,14 +274,23 @@ The [`package_app_linux_appimage_targz.sh`](package_app_linux_appimage_targz.sh)
 |------|------|-------------|
 | `release/hiwara_{version}_linux_{arch}.AppImage` | type-2 AppImage，不内嵌依赖（同 deb/rpm） | type-2 AppImage, no bundled deps (same as deb/rpm) |
 | `release/hiwara_{version}_linux_{arch}.tar.gz` | 便携包，不内嵌依赖 | portable archive, no bundled deps |
-| `release/hiwara_{version}_linux_full_{arch}.AppImage` | type-2 AppImage，**内嵌全部运行时依赖** | type-2 AppImage with **all runtime deps bundled** |
-| `release/hiwara_{version}_linux_full_{arch}.tar.gz` | 便携包，**内嵌全部运行时依赖** | portable archive with **all runtime deps bundled** |
+| `release/hiwara_{version}_linux-full_{arch}.AppImage` | type-2 AppImage，**内嵌全部运行时依赖** | type-2 AppImage with **all runtime deps bundled** |
+| `release/hiwara_{version}_linux-full_{arch}.tar.gz` | 便携包，**内嵌全部运行时依赖** | portable archive with **all runtime deps bundled** |
 
-> 两个变体都复用 `.deb` 的文件布局（`usr/bin/hiwara` + `usr/lib/Hiwara`）。`linux` 与 deb/rpm 一致，要求宿主装 `libwebkit2gtk-4.1-0`、`libgtk-3-0`；`linux_full` 内嵌 WebKitGTK 4.1、GTK3、GLib、ICU、GStreamer 插件、gio TLS 模块、glib schema、WebKit helper 进程等（225 个共享库），宿主只需 glibc 与显卡/音频驱动栈。
-> Both variants reuse the `.deb` layout (`usr/bin/hiwara` + `usr/lib/Hiwara`). `linux` matches deb/rpm and requires `libwebkit2gtk-4.1-0` + `libgtk-3-0` on the host; `linux_full` bundles WebKitGTK 4.1, GTK3, GLib, ICU, GStreamer plugins, gio TLS modules, glib schemas and the WebKit helper processes (225 shared libraries), so the host only supplies glibc plus the graphics/audio driver stack.
+> 两个变体都复用 `.deb` 的文件布局（`usr/bin/hiwara` + `usr/lib/Hiwara`）。`linux` 与 deb/rpm 一致，要求宿主装 `libwebkit2gtk-4.1-0`、`libgtk-3-0`；`linux-full` 内嵌 WebKitGTK 4.1、GTK3、GLib、ICU、GStreamer 插件、gio TLS 模块、glib schema、WebKit helper 进程等（225 个共享库），宿主只需 glibc 与显卡/音频驱动栈。
+> Both variants reuse the `.deb` layout (`usr/bin/hiwara` + `usr/lib/Hiwara`). `linux` matches deb/rpm and requires `libwebkit2gtk-4.1-0` + `libgtk-3-0` on the host; `linux-full` bundles WebKitGTK 4.1, GTK3, GLib, ICU, GStreamer plugins, gio TLS modules, glib schemas and the WebKit helper processes (225 shared libraries), so the host only supplies glibc plus the graphics/audio driver stack.
 
 > 体积较大的「现下现用」文件不入库（见 [.gitignore](.gitignore)）：官方 AppImage runtime、交叉编译出的 `runtime-riscv64`、以及 libfuse/squashfuse 源码包与 type2-runtime 源码，首次构建时由 [fetch-runtimes.sh](docker/config/appimage/fetch-runtimes.sh) / [fetch-sources.sh](docker/config/appimage/fetch-sources.sh) 自动下载并校验 SHA256。
 > Large 「fetch on demand」 assets are not committed (see [.gitignore](.gitignore)): the official AppImage runtimes, the cross-built `runtime-riscv64`, the libfuse/squashfuse source tarballs and type2-runtime sources. They are downloaded and SHA256-verified on first build by [fetch-runtimes.sh](docker/config/appimage/fetch-runtimes.sh) / [fetch-sources.sh](docker/config/appimage/fetch-sources.sh).
+
+**产物命名约定 | Artifact naming**
+
+| 平台 | 架构后缀 | 示例 |
+|------|----------|------|
+| Linux | `i386` / `amd64` / `arm64` / `riscv64` / `loong64` | `hiwara_0.3.9_linux_amd64_portable-full.AppImage` |
+| Android | `armhf` / `arm64` / `i386` / `amd64` | `hiwara_0.3.9_android_arm64.apk` |
+| Windows / 兼容版 | `x86` / `x64` / `arm64` | `hiwara_0.3.9_win_x64_setup.exe`、`hiwara_0.3.9_wincompat_x86_setup.exe` |
+| macOS | `amd64` / `arm64` / `universal` | `hiwara_0.3.9_macos_universal_setup.dmg` |
 
 #### RISC-V AppImage（附加脚本）| RISC-V AppImage (add-on script)
 
@@ -361,52 +370,15 @@ npx tauri build --target aarch64-unknown-linux-gnu --bundles "deb,rpm,appimage"
 
 ### macOS
 
-#### 脚本打包（推荐） | Script packaging (recommended)
+#### 交叉打包（推荐） | Cross packaging (recommended)
 
-zsh 打包脚本 [`package_app_macos.sh`](package_app_macos.sh) 一键完成双架构构建、自签名和 Universal DMG。  
-The [`package_app_macos.sh`](package_app_macos.sh) script provides one-click build, signing, and Universal DMG creation.
-
-```bash
-./package_app_macos.sh
-```
-
-脚本执行流程：  
-The script will:
-
-1. 检查 Xcode 和 Rust target  
-   Check Xcode and Rust targets
-2. 构建 Intel + Apple Silicon 的 `.app`  
-   Build `.app` for both architectures
-3. Ad-hoc 自签名  
-   Ad-hoc sign with `codesign -s -`
-4. `lipo` 合并为 Universal Binary，`hdiutil` 创建 DMG  
-   Merge with `lipo` and create DMG with `hdiutil`
-
-**输出产物 | Output：**
-
-```
-src-tauri/target/universal/Hiwara-universal.dmg      # 通用 DMG
-src-tauri/target/universal/Hiwara.app                # 通用 App（x86_64 + arm64）
-```
-
-**如需正式签名（分发给其他用户）| For distribution with Developer ID signing：**
+macOS 包由 [`scripts/macos/build.sh`](scripts/macos/build.sh) 在 `hiwara-macos-builder:local` 容器内用 `cargo-zigbuild` 交叉编译，并用 `rcodesign` 合并 Universal（dmg / zip）；Windows 宿主经 WSL + Docker 执行，Linux 宿主直接经 Docker 执行。
 
 ```bash
-cp doc/macos-packaging-config.md package_app_macos.env
-# 编辑 package_app_macos.env 配置签名信息
-# Edit the config file with your Developer ID credentials
-./package_app_macos.sh
+npm run package:macos
 ```
 
-> 配置文档详见 [`doc/macos-packaging-config.md`](doc/macos-packaging-config.md)
-> 查看可用签名证书：`security find-identity -v -p basic`
-
-**注意事项 | Notes：**
-
-- 首次运行需编译 Rust 后端，约 15-30 分钟  
-  First build compiles Rust backend (~15-30 min)
-- 构建中断后可重新运行，已编译部分会缓存  
-  Re-run if interrupted, already compiled crates are cached
+产出 `hiwara_{version}_macos_{amd64|arm64|universal}_setup.dmg` 与 `_portable.zip`。
 
 #### 手动打包 | Manual packaging
 
@@ -429,6 +401,40 @@ lipo -create \
 # 创建 DMG / Create DMG
 hdiutil create -volname "Hiwara" -srcfolder Hiwara.app -ov -format UDZO Hiwara-universal.dmg
 ```
+
+### iOS 无 Xcode 打包 | iOS without Xcode (unsigned IPA)
+
+在 Windows（经 WSL）或 Linux 上直接构建未签名、未加密的 arm64 iOS IPA，适用于越狱设备 / vphone：
+`scripts/ios/bootstrap.sh` 准备开源 Swift 5.8.1 + 社区 iPhoneOS16.5 SDK 与 `swift_name` 补丁，
+`scripts/ios/build.sh` 依次编译 Rust `aarch64-apple-ios` staticlib、SwiftRs / Tauri iOS API / 各插件 Swift 静态库，链接 Mach-O 后打包为 `release/hiwara_{version}_ios_arm64_unsigned.ipa`。
+
+```bash
+# Windows（需要 WSL + Rust + Node.js）
+npm run package:ios
+# 仅安装已有 IPA 到 vphone 并启动
+npm run ios:install
+
+# WSL / Linux 直接执行
+bash scripts/ios/bootstrap.sh
+bash scripts/ios/build.sh
+```
+
+详细原理、依赖与排查见 [`doc/agent/ios.md`](doc/agent/ios.md)。
+
+## 🌐 网络与代理 | Network & Proxy
+
+所有与远程服务器的通信（业务 API、图片、媒体流、内嵌外站网页）均经 Rust 层统一转发，WebView 不直连外部服务器。代理提供四档模式：
+
+| 模式 | 行为 | DNS 解析 |
+| --- | --- | --- |
+| 无代理（直连） | Rust 直连目标 | 操作系统解析器（含系统 hosts） |
+| 跟随系统 | 遵循系统 / 环境变量代理设置；未配置时等同直连 | 由系统代理是否接管解析决定 |
+| HTTP 代理 | 绝对请求行 / CONNECT 隧道，支持账号密码 | 由所选代理解析目标域名 |
+| SOCKS5 代理 | RFC1928 握手，支持账号密码 | 由所选代理解析目标域名 |
+
+- 「跟随系统」选项只在具备该系统功能的平台（桌面端）显示，与当前是否已经配置代理无关；移动端默认直连。
+- 应用不注入自定义 hosts 规则：直连天然遵循系统 hosts；一旦经代理，域名解析由代理协议本身决定。
+- 桌面通用版与旧版 Windows 兼容版共用 `%APPDATA%/com.qisato.hiwara/proxy.json`，设置互相同步。
 
 ## 🗓️ 开发进度 | Development progress
 
@@ -459,7 +465,7 @@ hdiutil create -volname "Hiwara" -srcfolder Hiwara.app -ov -format UDZO Hiwara-u
 * ✅ 代理设置 | Proxy settings
 * ⬜ DLAN支持 | DLNA support
 * ⬜ DoH 支持 | DoH support
-* ⬜ 鸿蒙系统支持 | HarmonyOS support
+* ✅ 鸿蒙系统支持 | HarmonyOS support
 * 🛑 视频上传 | Video upload
 * 🛑 插画上传 | Illustration upload
 

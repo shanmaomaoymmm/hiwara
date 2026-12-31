@@ -113,7 +113,19 @@
       "linuxSystemHint": "Linux 的系统代理只读取 HTTP_PROXY、HTTPS_PROXY 等环境变量，不读取桌面代理设置；桌面代理请使用手动代理。",
       "invalidAddress": "请填写代理地址",
       "testSuccess": "连接成功（HTTP {status}），耗时 {ms} ms",
-      "testFailure": "连接失败：{error}"
+      "testFailure": "连接失败：{error}",
+      "modeHttp": "HTTP 代理",
+      "modeSocks5": "SOCKS5 代理",
+      "modeHttpTip": "所有请求（含视频与内嵌网页）均由 Rust 转发到下方 HTTP 代理。",
+      "modeSocks5Tip": "所有请求（含视频与内嵌网页）均由 Rust 转发到下方 SOCKS5 代理。",
+      "modeDirectTipV2": "所有请求均由 Rust 直连服务器，不使用任何代理。",
+      "modeSystemTipV2": "所有请求均由 Rust 按系统或环境变量中的代理设置转发。",
+      "savedImmediateV2": "已保存，所有请求立即生效，无需重启。",
+      "gatewayHint": "WebView 的所有请求（含媒体）均经 Rust 本地网关转发，代理设置保存后立即生效。",
+      "mobileGatewayHint": "媒体与应用请求由 Rust 转发；内嵌第三方网页将在系统浏览器中打开。",
+      "username": "代理账号",
+      "password": "代理密码",
+      "optional": "选填"
     },
     "definitionPage": {
       "title": "默认清晰度"

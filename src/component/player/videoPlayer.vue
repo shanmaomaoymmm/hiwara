@@ -13,6 +13,7 @@ import controlFullscreen from './controlFullscreen.vue';
 import control from './control.vue';
 import { getImageIwara } from '../../core/api';
 import { ai, setupStore } from '../../core/store';
+import { relayUrl } from '../../utils/mediaProxy';
 
 // 获取 store 实例
 const aiStore = ai();
@@ -65,10 +66,10 @@ watch(() => props.poster, async (newPoster) => {
   }
 }, { immediate: true });
 
-// 监听 src prop 变化
+// 监听 src prop 变化：媒体地址统一经 Rust 本地网关转发，WebView 不直连媒体服务器
 watch(() => props.src, (newSrc) => {
   if (newSrc) {
-    videoSrc.value = newSrc;
+    videoSrc.value = relayUrl(newSrc);
     videoEnded.value = false; // 切换源时重置结束状态
     isState.value = 'loading' // 新源开始加载
     // src 动态变更后尝试自动播放（不能用 HTML autoplay 属性，因为初始化时已被空 src 消耗）

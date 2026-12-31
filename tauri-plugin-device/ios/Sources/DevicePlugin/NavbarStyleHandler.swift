@@ -17,8 +17,76 @@ class SetStyleArgs: Decodable {
     let navigationBarColor: String?
 }
 
+extension UIViewController {
+    /// 对齐 Android 的 setStatusBarTextStyle：'light' = 白字，'dark' = 黑字。
+    @objc(hiwara_preferredStatusBarStyle)
+    func hiwara_preferredStatusBarStyle() -> UIStatusBarStyle {
+        return NavbarStyleState.shared.style == "light" ? .lightContent : .darkContent
+    }
+
+    /// 对齐 Android ImmersiveHandler：全屏/沉浸时隐藏状态栏。
+    @objc(hiwara_prefersStatusBarHidden)
+    func hiwara_prefersStatusBarHidden() -> Bool {
+        return ImmersiveState.shared.isImmersive
+    }
+}
+
 class NavbarStyleHandler: NSObject {
-    
+    private static let statusBarOverlayTag = 0x48495741 // "HIWA"
+
+    /// Tauri/wry 创建的 rootViewController 无法直接子类化，替换其状态栏样式 getter，
+    /// 让 Info.plist 的 UIViewControllerBasedStatusBarAppearance=true 真正生效。
+    private static let swizzleOnce: Void = {
+        let cls: AnyClass = UIViewController.self
+        if let orig = class_getInstanceMethod(cls, #selector(getter: UIViewController.preferredStatusBarStyle)),
+           let replacement = class_getInstanceMethod(cls, #selector(UIViewController.hiwara_preferredStatusBarStyle)) {
+            method_exchangeImplementations(orig, replacement)
+        }
+        if let orig = class_getInstanceMethod(cls, #selector(getter: UIViewController.prefersStatusBarHidden)),
+           let replacement = class_getInstanceMethod(cls, #selector(UIViewController.hiwara_prefersStatusBarHidden)) {
+            method_exchangeImplementations(orig, replacement)
+        }
+    }()
+
+    override init() {
+        super.init()
+        _ = NavbarStyleHandler.swizzleOnce
+    }
+
+    private func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })?
+            .windows.first(where: { $0.isKeyWindow })
+    }
+
+    /// 对应 mobile.rs 的 setStatusBarTextStyle / setNavigationBarButtonStyle
+    func applyStatusBarStyle(_ style: String, _ invoke: Invoke) {
+        NavbarStyleState.shared.style = style
+        DispatchQueue.main.async {
+            self.keyWindow()?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+            invoke.resolve(["success": true])
+        }
+    }
+
+    /// 对应 mobile.rs 的 setStatusBarBackgroundColor
+    func applyStatusBarColor(_ hex: String, _ invoke: Invoke) {
+        NavbarStyleState.shared.statusBarColor = hexToUIColor(hex)
+        DispatchQueue.main.async {
+            if let window = self.keyWindow(), let color = NavbarStyleState.shared.statusBarColor {
+                window.viewWithTag(NavbarStyleHandler.statusBarOverlayTag)?.removeFromSuperview()
+                let frame = window.windowScene?.statusBarManager?.statusBarFrame ?? .zero
+                if !frame.isEmpty {
+                    let statusBarView = UIView(frame: frame)
+                    statusBarView.tag = NavbarStyleHandler.statusBarOverlayTag
+                    statusBarView.backgroundColor = color
+                    window.addSubview(statusBarView)
+                }
+            }
+            invoke.resolve(["success": true])
+        }
+    }
+
     func setBarStyle(_ invoke: Invoke) throws {
         guard let args = try? invoke.parseArgs(SetStyleArgs.self) else {
             invoke.reject("Invalid arguments")
@@ -46,13 +114,13 @@ class NavbarStyleHandler: NSObject {
                 rootVC.setNeedsStatusBarAppearanceUpdate()
                 
                 if let statusBarColor = NavbarStyleState.shared.statusBarColor {
-                    if #available(iOS 13.0, *) {
-                        let statusBarFrame = window.windowScene?.statusBarManager?.statusBarFrame ?? CGRect.zero
-                        if !statusBarFrame.isEmpty {
-                            let statusBarView = UIView(frame: statusBarFrame)
-                            statusBarView.backgroundColor = statusBarColor
-                            window.addSubview(statusBarView)
-                        }
+                    window.viewWithTag(NavbarStyleHandler.statusBarOverlayTag)?.removeFromSuperview()
+                    let statusBarFrame = window.windowScene?.statusBarManager?.statusBarFrame ?? CGRect.zero
+                    if !statusBarFrame.isEmpty {
+                        let statusBarView = UIView(frame: statusBarFrame)
+                        statusBarView.tag = NavbarStyleHandler.statusBarOverlayTag
+                        statusBarView.backgroundColor = statusBarColor
+                        window.addSubview(statusBarView)
                     }
                 }
                 

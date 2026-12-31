@@ -49,7 +49,7 @@ VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*"versi
 
 # 架构列表: (target_triple, short_name)
 ARCHITECTURES=(
-    "x86_64-apple-darwin:x64"    # Intel Mac (64-bit)
+    "x86_64-apple-darwin:x86_64"    # Intel Mac (64-bit)
     "aarch64-apple-darwin:arm64" # Apple Silicon (M 系列)
 )
 
@@ -116,8 +116,14 @@ for entry in "${ARCHITECTURES[@]}"; do
     echo "构建: $arch  ($short)"
     echo "========================================"
 
-    # 只构建 .app
-    npx tauri build --target "$arch"
+    # 只构建 .app；macOS 14+ 启用 WebView 代理 feature，使 WebView 流量经 Rust 本地网关转发
+    MACOS_VERSION=$(sw_vers -productVersion 2>/dev/null || echo "0")
+    MACOS_MAJOR=${MACOS_VERSION%%.*}
+    if [[ "$MACOS_MAJOR" -ge 14 ]]; then
+        npx tauri build --target "$arch" --features macos-webview-proxy
+    else
+        npx tauri build --target "$arch"
+    fi
     
     if [[ $? -eq 0 ]]; then
         echo "[✓] $arch 构建成功"

@@ -6,6 +6,13 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Windows Git Bash 下 process.cwd() 可能给出小写盘符（c:\...），
+// 与 Vite HTML 代理模块使用的大写盘符（C:/...）不一致，导致 vite build 报
+// "No matching HTML proxy module found"。显式统一盘符大小写。
+const root = process.platform === 'win32'
+  ? path.resolve(__dirname).replace(/^([a-z]):/, (_, drive: string) => `${drive.toUpperCase()}:`)
+  : path.resolve(__dirname);
+
 const host = process.env.TAURI_DEV_HOST;
 
 // 从 package.json 读取版本号
@@ -23,6 +30,7 @@ const buildTime = new Date().toLocaleString('zh-CN', {
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
+  root,
   plugins: [vue()],
   resolve: {
     alias: {

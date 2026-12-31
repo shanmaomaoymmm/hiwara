@@ -1,5 +1,15 @@
 import { defineStore } from 'pinia';
+import { invoke } from '@tauri-apps/api/core';
 import { getSetupData, updateSetupData, checkUserIsLogin, getUserToken, getUserInfo, logout as dbLogout } from './database';
+
+export type ProxyMode = 'direct' | 'system' | 'http' | 'socks5';
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  url: string;
+  username?: string;
+  password?: string;
+}
 
 /**
  * 解码 JWT token 的 payload 部分
@@ -162,6 +172,10 @@ interface SetupState {
   aria2Download: string;
   aria2Switch: boolean;
   maxConcurrentDownloads: number;
+  proxyMode: ProxyMode;
+  proxyUrl: string;
+  proxyUsername: string;
+  proxyPassword: string;
 }
 
 // 设置相关的 store
@@ -179,6 +193,10 @@ export const setupStore = defineStore('setup', {
     aria2Download: '~/Downloads/Iwara',
     aria2Switch: false,
     maxConcurrentDownloads: 2,
+    proxyMode: 'system',
+    proxyUrl: '',
+    proxyUsername: '',
+    proxyPassword: '',
   }),
   actions: {
     // 从数据库加载设置
@@ -198,6 +216,10 @@ export const setupStore = defineStore('setup', {
         this.aria2Download = dbData.aria2_download ?? this.aria2Download;
         this.aria2Switch = Boolean(dbData.aria2_switch) ?? this.aria2Switch;
         this.maxConcurrentDownloads = dbData.max_concurrent_downloads ?? this.maxConcurrentDownloads;
+        this.proxyMode = (dbData.proxy_mode as ProxyMode) ?? this.proxyMode;
+        this.proxyUrl = dbData.proxy_url ?? this.proxyUrl;
+        this.proxyUsername = dbData.proxy_username ?? this.proxyUsername;
+        this.proxyPassword = dbData.proxy_password ?? this.proxyPassword;
       } catch (error) {
         console.error('Failed to load setup from database:', error);
       }
@@ -232,12 +254,43 @@ export const setupStore = defineStore('setup', {
           aria2_token: this.aria2Token,
           aria2_download: this.aria2Download,
           aria2_switch: this.aria2Switch ? 1 : 0,
-          max_concurrent_downloads: this.maxConcurrentDownloads
+          max_concurrent_downloads: this.maxConcurrentDownloads,
+          proxy_mode: this.proxyMode,
+          proxy_url: this.proxyUrl,
+          proxy_username: this.proxyUsername,
+          proxy_password: this.proxyPassword
         };
 
         await updateSetupData(dbFormatData);
       } catch (error) {
         console.error('Failed to save setup to database:', error);
+      }
+    },
+    // 代理设置同步写入数据库镜像；Rust 侧仍负责落盘 proxy.json 并作为网关真源
+    async saveProxySettings(settings: ProxySettings) {
+      this.proxyMode = settings.mode;
+      this.proxyUrl = settings.url;
+      this.proxyUsername = settings.username || '';
+      this.proxyPassword = settings.password || '';
+      await this.saveToDatabase();
+    },
+    // 启动时以 Rust 当前生效值为准校准数据库，避免设置页与网关配置不一致
+    async syncProxyFromRust() {
+      try {
+        const settings = await invoke<ProxySettings>('get_proxy_settings');
+        const url = settings.url || '';
+        const username = settings.username || '';
+        const password = settings.password || '';
+        if (
+          this.proxyMode !== settings.mode ||
+          this.proxyUrl !== url ||
+          this.proxyUsername !== username ||
+          this.proxyPassword !== password
+        ) {
+          await this.saveProxySettings(settings);
+        }
+      } catch (error) {
+        console.error('Failed to sync proxy settings from Rust:', error);
       }
     }
   },
@@ -256,6 +309,7 @@ export async function initializeAllStores(): Promise<void> {
       uid().initFromDatabase(),
       uname().initFromDatabase()
     ]);
+    await setupStore().syncProxyFromRust();
   } catch (error) {
     console.error('Failed to initialize stores:', error);
   }

@@ -1,0 +1,65 @@
+# ============================================================
+# Dockerfile.loong64 - Linux loong64（龙芯 LoongArch64）交叉构建环境
+# 参考 bilibili-download scripts/setup-loong-sysroot.sh + Dockerfile.builder：
+#   - Debian trixie 源无 loong64 索引，使用 sid loong64 独立 sysroot
+#   - sid amd64 的 loongarch64 交叉工具链避免 GLIBC_2.43 链接错误
+#   - tauri-bundler 不认 loongarch64，由 scripts/package-linux-loong.sh
+#     直接 cargo build 并手工组装 deb / tgz（带依赖环境）
+# 构建: docker build -t hiwara-builder-loong64 -f docker/Dockerfile.loong64 .
+# 打包: docker run --rm -v "$(pwd):/work" -w /work hiwara-builder-loong64 \
+#         bash scripts/package-linux-loong.sh --type deb,tgz-full
+# ============================================================
+FROM debian:trixie-slim
+
+ARG HIWARA_APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian
+ENV DEBIAN_FRONTEND=noninteractive \
+    HIWARA_APT_MIRROR=${HIWARA_APT_MIRROR}
+
+COPY docker/config/debian-sources.sources /etc/apt/sources.list.d/debian.sources
+RUN rm -f /etc/apt/sources.list
+
+RUN apt update && apt install -y \
+    build-essential curl wget file pkg-config python3 xz-utils \
+    patchelf dpkg-dev binutils rpm \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL https://deb.nodesource.com/setup_25.x | bash - && \
+    apt install -y nodejs && \
+    rm -rf /var/lib/apt/lists/*
+
+ARG RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup
+ARG RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup
+ENV RUSTUP_DIST_SERVER=$RUSTUP_DIST_SERVER
+ENV RUSTUP_UPDATE_ROOT=$RUSTUP_UPDATE_ROOT
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && \
+    . "$HOME/.cargo/env" && \
+    rustup target add loongarch64-unknown-linux-gnu
+ENV PATH="/root/.cargo/bin:${PATH}"
+ENV CARGO_HOME="/root/.cargo"
+ENV RUSTUP_HOME="/root/.rustup"
+
+# 构建 sid loong64 独立 sysroot（同时把运行时 .deb 保留到 /opt/loong64-runtime-debs）
+COPY scripts/setup-loong-sysroot.sh /opt/setup-loong-sysroot.sh
+RUN chmod +x /opt/setup-loong-sysroot.sh && bash /opt/setup-loong-sysroot.sh
+
+# sid 的 glib 需要 GLIBC_2.43；trixie 自带的 loong64 交叉 libc 是 2.41，
+# 仅给 loong64 层升级交叉工具链。
+RUN printf 'deb [arch=amd64] %s sid main\n' "$HIWARA_APT_MIRROR" > /etc/apt/sources.list.d/sid-amd64.list && \
+    apt update -o Acquire::Retries=5 && \
+    apt install -y --no-install-recommends \
+      gcc-loongarch64-linux-gnu g++-loongarch64-linux-gnu \
+      libc6-dev-loong64-cross libstdc++6-loong64-cross && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
+
+ENV SYSROOT="/root/loong64-sysroot"
+ENV PKG_CONFIG_ALLOW_CROSS=1
+ENV PKG_CONFIG_SYSROOT_DIR=/root/loong64-sysroot
+ENV PKG_CONFIG_PATH="/root/loong64-sysroot/usr/lib/loongarch64-linux-gnu/pkgconfig:/root/loong64-sysroot/usr/share/pkgconfig"
+ENV CC_loongarch64_unknown_linux_gnu=loongarch64-linux-gnu-gcc
+ENV CXX_loongarch64_unknown_linux_gnu=loongarch64-linux-gnu-g++
+ENV CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_LINKER=loongarch64-linux-gnu-gcc
+
+COPY docker/config/cargo-config-ustc.toml "$CARGO_HOME/config.toml"
+
+WORKDIR /work

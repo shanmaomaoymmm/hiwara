@@ -1,0 +1,10 @@
+# Cargo 镜像配置（USTC）：sparse index 与 .crate 下载均走 USTC
+# 清华 sparse index 的 dl 指向 static.crates.io，国内常被限速；USTC 的 dl 指向自身镜像。
+[source.crates-io]
+replace-with = 'ustc'
+
+[source.ustc]
+registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"
+
+[registries.ustc]
+index = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"

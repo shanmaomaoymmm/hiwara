@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAutoStatusBar } from '../composables/useAutoStatusBar'
 import { Webview } from '@tauri-apps/api/webview'
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi'
 import { isTrustedWebviewUrl, openExternalUrl } from '../utils/external'
 import { invoke } from '@tauri-apps/api/core'
@@ -228,8 +227,6 @@ const updateDesktopWebviewBounds = async () => {
 const initDesktopWebview = async () => {
   if (!webviewContainer.value) return
 
-  const windowInstance = getCurrentWebviewWindow()
-
   // 关闭已存在的 webview
   try {
     const existing = await Webview.getByLabel(webviewLabel)
@@ -249,18 +246,21 @@ const initDesktopWebview = async () => {
     const rect = webviewContainer.value.getBoundingClientRect()
     console.log('桌面端 WebView 容器位置:', rect)
 
-    const newWebview = new Webview(windowInstance, webviewLabel, {
+    // 由 Rust 创建子 WebView 并显式绑定本地转发网关，确保内嵌网页也不直连服务器
+    await invoke('create_embedded_webview', {
+      label: webviewLabel,
       url: url.value,
       x: rect.left,
       y: rect.top,
       width: rect.width,
-      height: rect.height,
-      focus: true,
-      dragDropEnabled: true,
-      transparent: true
+      height: rect.height
     })
-
-    externalWebview.value = newWebview
+    externalWebview.value = await Webview.getByLabel(webviewLabel)
+    console.log('桌面端 WebView 创建成功')
+    await injectContentToWebview()
+    await updateDesktopWebviewBounds()
+    loadState.value = 'success'
+    console.log('桌面端加载完成，显示网页内容')
 
     // 监听容器尺寸变化
     containerResizeObserver = new ResizeObserver(() => {
@@ -273,22 +273,6 @@ const initDesktopWebview = async () => {
       updateDesktopWebviewBounds()
     }
     window.addEventListener('resize', windowResizeListener, { passive: true })
-
-    // 监听创建事件
-    newWebview.once('tauri://created', async () => {
-      console.log('桌面端 WebView 创建成功')
-      await injectContentToWebview()
-      await updateDesktopWebviewBounds()
-      loadState.value = 'success'
-      console.log('桌面端加载完成，显示网页内容')
-    })
-
-    // 监听错误事件
-    newWebview.once('tauri://error', () => {
-      console.error('桌面端 WebView 创建失败')
-      externalWebview.value = null
-      loadState.value = 'failed'
-    })
 
   } catch (error) {
     console.error('创建桌面端 webview 失败:', error)
@@ -466,10 +450,13 @@ const initWebview = async () => {
   console.log('开始初始化 WebView, URL:', url.value, '平台:', mobile ? '移动端' : '桌面端')
 
   if (mobile) {
-    await initMobileWebview()
-  } else {
-    await initDesktopWebview()
+    // 移动端原生 WebView 无法设置系统代理，为保证不直连服务器，交由系统浏览器打开
+    console.log('[WebView] 移动端改用系统浏览器打开:', url.value)
+    await openExternalUrl(url.value)
+    router.back()
+    return
   }
+  await initDesktopWebview()
 }
 
 // 返回上一页
